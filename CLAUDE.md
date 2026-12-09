@@ -98,9 +98,9 @@ constants only; nothing else carries a model id:
   holds **no ids** — only `MATRIX_EXCLUDE` (catalog ids the live matrix skips)
   and `MATRIX_EXPECT` (per-model capability expectations). Canonical Fireworks
   ids come from project memory — do not substitute.
-- Bedrock carries only Amazon's own Nova models (`MODEL.NOVA_PRO`,
-  `MODEL.NOVA_LITE`). Bedrock's third-party routes are deliberately
-  uncatalogued: pass the literal id and `determineModelProvider` resolves it.
+- Bedrock carries only Amazon's own Ergo and Nova models (`MODEL.ERGO`,
+  `MODEL.NOVA_PRO`, `MODEL.NOVA_LITE`). Bedrock's third-party routes are
+  deliberately uncatalogued: pass the literal id and `determineModelProvider` resolves it.
 - `.github/workflows/npm-check.yml` / `npm-deploy.yml` shard the matrix by
   provider group via `APP_GROUP` — no model id lists to keep in sync. Mistral
   carries a shard again as of 2026-09-19, restored once the account's tier
@@ -115,7 +115,7 @@ constants only; nothing else carries a model id:
   retired models keep their price. Adding a first-class model means adding a
   `COST` entry too; removing one means leaving its `COST` entry in place.
   `MODEL.OPENROUTER.*` and third-party Bedrock ids are deliberately unpriced —
-  they resell another vendor per route. Amazon's own Nova models are
+  they resell another vendor per route. Amazon's own Ergo and Nova models are
   first-class and priced.
 - The deprecated `PROVIDER.*.MODEL` size-tier maps (`DEFAULT`/`LARGE`/`SMALL`/
   `TINY`), the deprecated `MODEL.GPT*` aliases, and `ALL` are **frozen**. Never

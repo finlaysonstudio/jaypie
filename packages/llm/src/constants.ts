@@ -35,9 +35,12 @@ export type LlmEffortMap = {
 };
 
 export const MODEL = {
-  // Amazon (Nova; the only first-class models served over Bedrock. Bedrock also
-  // resells other vendors, but those routes are not catalogued — reach them by
-  // passing the literal id, which determineModelProvider resolves to bedrock.)
+  // Amazon (Ergo and Nova; the only first-class models served over Bedrock.
+  // Bedrock also resells other vendors, but those routes are not catalogued —
+  // reach them by passing the literal id, which determineModelProvider resolves
+  // to bedrock.) Ergo serves only cross-Region profiles (`global.`, `us.`); the
+  // catalog names `global.`, the cheaper and wider of the two.
+  ERGO: "global.amazon.ergo-1.0",
   NOVA_LITE: "us.amazon.nova-2-lite-v1:0",
   NOVA_PRO: "amazon.nova-pro-v1:0",
   // Anthropic
@@ -218,19 +221,23 @@ export interface LlmModelCost {
  *   uncatalogued Bedrock id reselling a third-party model, are another vendor's
  *   model behind a gateway, priced per route and per region, so no single rate
  *   here would be correct. Price those against the backend model, or against
- *   the gateway's own published rate. Amazon's own Nova models are first-class,
- *   not proxies, and are priced below at the standard US on-demand rate (`us.`
- *   geo profile for Nova 2 Lite; the `global.` profile is cheaper and is not
- *   modeled).
+ *   the gateway's own published rate. Amazon's own Ergo and Nova models are
+ *   first-class, not proxies, and are priced below at the standard on-demand
+ *   rate (`us.` geo profile for Nova 2 Lite, whose `global.` profile is cheaper
+ *   and is not modeled; both Ergo profiles).
  *
  * Unlisted ids return `undefined` — callers must handle a miss.
  */
 export const COST: Record<string, LlmModelCost> = {
-  // Amazon — AWS Price List API, AmazonBedrock/us-east-1 (published 2026-07-20;
-  // us-west-2 identical). https://aws.amazon.com/bedrock/pricing/ renders its
-  // tables in JavaScript, so the Price List offer file is the citable source.
-  // Nova 2 Lite is quoted at the `us.` geo rate this catalog's id bills against;
-  // the `global.` profile is $0.30/$2.50 and is not modeled.
+  // Amazon. Nova: AWS Price List API, AmazonBedrock/us-east-1 (published
+  // 2026-07-20; us-west-2 identical). https://aws.amazon.com/bedrock/pricing/
+  // renders its tables in JavaScript, so the Price List offer file is the
+  // citable source. Nova 2 Lite is quoted at the `us.` geo rate this catalog's
+  // id bills against; the `global.` profile is $0.30/$2.50 and is not modeled.
+  // Ergo: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
+  // (Standard tier; Flex and Batch match; cache writes hold 30 minutes). Both
+  // cross-Region profiles are priced; the in-Region `amazon.ergo-1.0` is not
+  // invocable.
   "amazon.nova-lite-v1:0": {
     cachedInputRead: 0.015,
     cachedInputWrite: 0,
@@ -242,6 +249,18 @@ export const COST: Record<string, LlmModelCost> = {
     cachedInputWrite: 0,
     input: 0.8,
     output: 3.2,
+  },
+  "global.amazon.ergo-1.0": {
+    cachedInputRead: 0.03,
+    cachedInputWrite: 1.25,
+    input: 1.0,
+    output: 3.0,
+  },
+  "us.amazon.ergo-1.0": {
+    cachedInputRead: 0.033,
+    cachedInputWrite: 1.375,
+    input: 1.1,
+    output: 3.3,
   },
   "us.amazon.nova-2-lite-v1:0": {
     cachedInputRead: 0.0825,
@@ -705,6 +724,7 @@ export const PROVIDER = {
     },
     MODEL_MATCH_WORDS: [
       "ai21.",
+      "amazon.ergo",
       "amazon.nova",
       "amazon.titan",
       "anthropic.claude",

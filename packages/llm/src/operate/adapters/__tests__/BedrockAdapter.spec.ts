@@ -318,6 +318,88 @@ describe("BedrockAdapter", () => {
     });
   });
 
+  describe("temperature rejection", () => {
+    // Issue #641: Ergo words the rejection "doesn't support", not "deprecated"
+    const ERGO_MESSAGE =
+      "This model doesn't support the temperature field. Remove temperature and try again.";
+
+    function validationError(message: string): Error {
+      const error = new Error(message);
+      error.name = "ValidationException";
+      return error;
+    }
+
+    function rejectingClient(message: string) {
+      return {
+        send: vi
+          .fn()
+          .mockRejectedValueOnce(validationError(message))
+          .mockResolvedValue(mockConverseResponse),
+      };
+    }
+
+    it.each([
+      ["doesn't support (amazon.ergo-1.0)", ERGO_MESSAGE],
+      ["deprecated", "The temperature parameter is deprecated for this model."],
+      ["does not support", "This model does not support temperature."],
+      ["unsupported", "temperature is unsupported for this model"],
+    ])(
+      "Drops temperature and retries on %s wording",
+      async (_label, message) => {
+        const modelId = "global.amazon.ergo-1.0";
+        const client = rejectingClient(message);
+        const response = await adapter.executeRequest(client, {
+          inferenceConfig: { temperature: 0 },
+          messages: [{ role: "user", content: [{ text: "Hello" }] }],
+          modelId,
+        });
+
+        expect(response.output?.message?.content).toEqual(
+          mockConverseResponse.output.message.content,
+        );
+        expect(client.send).toHaveBeenCalledTimes(2);
+        const retried = client.send.mock.calls[1][0] as {
+          inferenceConfig?: { temperature?: number };
+        };
+        expect(retried.inferenceConfig?.temperature).toBeUndefined();
+
+        const next = adapter.buildRequest({
+          messages: [{ role: LlmMessageRole.User, content: "Hello" }],
+          model: modelId,
+          temperature: 0,
+        }) as { inferenceConfig?: { temperature?: number } };
+        expect(next.inferenceConfig?.temperature).toBeUndefined();
+      },
+    );
+
+    it("Does not retry an unrelated validation error", async () => {
+      const client = rejectingClient("Malformed input request: messages");
+      await expect(
+        adapter.executeRequest(client, {
+          inferenceConfig: { temperature: 0 },
+          messages: [{ role: "user", content: [{ text: "Hello" }] }],
+          modelId: "amazon.nova-pro-v1:0",
+        }),
+      ).rejects.toThrow("Malformed input request");
+      expect(client.send).toHaveBeenCalledTimes(1);
+    });
+
+    it("Omits temperature for Ergo before the first request", () => {
+      for (const model of [
+        "amazon.ergo-1.0",
+        "global.amazon.ergo-1.0",
+        "us.amazon.ergo-1.0",
+      ]) {
+        const request = new BedrockAdapter().buildRequest({
+          messages: [{ role: LlmMessageRole.User, content: "Hello" }],
+          model,
+          temperature: 0,
+        }) as { inferenceConfig?: { temperature?: number } };
+        expect(request.inferenceConfig?.temperature).toBeUndefined();
+      }
+    });
+  });
+
   describe("extractUsage", () => {
     it("Extracts token counts from response", () => {
       const usage = adapter.extractUsage(
