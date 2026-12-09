@@ -46,6 +46,23 @@ describe("maxOutputTokens", () => {
       expect(maxOutputTokens("claude-sonnet-4-20250514")).toBe(64000);
     });
 
+    it("resolves Bedrock Claude routes by their Anthropic model", () => {
+      expect(
+        maxOutputTokens("global.anthropic.claude-sonnet-4-5-20250929-v1:0"),
+      ).toBe(64000);
+      expect(
+        maxOutputTokens("us.anthropic.claude-opus-4-1-20250805-v1:0"),
+      ).toBe(32000);
+      expect(maxOutputTokens("anthropic.claude-opus-4-6-v1")).toBe(128000);
+    });
+
+    it("resolves Amazon Bedrock models", () => {
+      expect(maxOutputTokens("global.amazon.ergo-1.0")).toBe(131072);
+      expect(maxOutputTokens("amazon.nova-pro-v1:0")).toBe(10000);
+      expect(maxOutputTokens("us.amazon.nova-lite-v1:0")).toBe(10000);
+      expect(maxOutputTokens("us.amazon.nova-2-lite-v1:0")).toBe(65535);
+    });
+
     it("resolves current Gemini models to 65536", () => {
       expect(maxOutputTokens("gemini-3.1-pro-preview")).toBe(65536);
       expect(maxOutputTokens("gemini-3.5-flash")).toBe(65536);

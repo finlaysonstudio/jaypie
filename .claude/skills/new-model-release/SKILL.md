@@ -37,7 +37,8 @@ Prefer repointing. The catalog names tiers, not versions, so a superseding relea
 Both live in `packages/llm/src/constants.ts`.
 
 1. **Catalog** — set the `MODEL.*` value to the new id.
-2. **Price** — add a `COST` entry keyed by the literal id, alphabetized within the provider block. Leave the superseded id's entry in place: retired models keep their prices so historic usage records stay replayable.
+2. **Output limit** — confirm the model's maximum output against the live API and record it in `src/util/maxOutputTokens.ts` (see "Max-token check" below).
+3. **Price** — add a `COST` entry keyed by the literal id, alphabetized within the provider block. Leave the superseded id's entry in place: retired models keep their prices so historic usage records stay replayable.
 
 Anthropic entries carry a cache-write premium and use the TTL-keyed form:
 
@@ -64,11 +65,25 @@ Rates are the standard short-context text tier per million tokens. Exclude intro
 
 Omitting `cachedInputWrite` means writes bill at `input`.
 
+### Max-token check
+
+An adapter that falls back to a literal limit truncates long answers silently (issue #644: 61 of 120 Ergo trials stopped at `max_tokens`). For every new model or provider:
+
+1. Request one token above the documented maximum. Most providers reject it and name the real limit (Bedrock: "exceeds the model limit of N"). Request exactly N and confirm it succeeds.
+2. Add a `maxOutputTokens.ts` entry with N. The table is ordered and first match wins, so a narrower pattern goes **above** the catch-all. Add a case to `src/util/__tests__/maxOutputTokens.spec.ts`.
+3. Confirm the adapter calls `resolveMaxOutputTokens` (not a literal) and that `providerOptions` cannot clobber first-class settings in the same nested object.
+4. Run a prompt whose answer exceeds the adapter's previous default and confirm it ends without a `max_tokens` stop.
+
+```bash
+aws bedrock-runtime converse --region us-east-1 --model-id <id> \
+  --messages '[{"role":"user","content":[{"text":"Say hi"}]}]' \
+  --inference-config maxTokens=<N+1> --query stopReason --output text
+```
+
 ## Conditional edits
 
 | Edit | Condition |
 |------|-----------|
-| `src/util/maxOutputTokens.ts` | The model's documented output ceiling differs from the pattern that already matches it. The table is ordered and first match wins, so a narrower pattern goes **above** the catch-all. |
 | `PROVIDER.*.MODEL_MATCH_WORDS` | `determineModelProvider` cannot resolve the id. Matching is substring-on-lowercase, so most new ids resolve on an existing word. |
 | `src/__tests__/hotModels.ts` | A new alias key was added, or the model should be excluded from live hot tests. |
 | Adapter capability patterns | The model gates a capability differently — reasoning effort, temperature support, or a required beta header. |

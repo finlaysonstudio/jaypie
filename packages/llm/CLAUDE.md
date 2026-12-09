@@ -199,13 +199,15 @@ reasons: `none` is rejected by the API and never emitted.
 
 ### Output Token Limits
 
-Anthropic, Google, and Mistral requests resolve a default output-token limit
+Anthropic, Bedrock, Google, and Mistral requests resolve a default output-token limit
 from the model's documented maximum output (`src/util/maxOutputTokens.ts`),
 so long generations do not silently truncate:
 
 - **Streamed transport** (`stream()`, and `operate()` on adapters with
   `executeStreamedRequest`): the model maximum — 128,000 for current Claude
-  models (64,000 for Haiku 4.5), 65,536 for Gemini 2.5/3.x/4
+  models (64,000 for Haiku 4.5), 65,536 for Gemini 2.5/3.x/4, 131,072 for
+  Ergo, 65,535 for Nova 2, 10,000 for Nova v1 (Bedrock limits confirmed live
+  against Converse, 2026-12-09)
 - **Non-streaming** (a request built without `stream`): capped at
   `PROVIDER.ANTHROPIC.MAX_TOKENS.DEFAULT` (16,384) — larger non-streaming
   responses risk HTTP timeouts. The deprecated Anthropic `send()` sends the
@@ -214,7 +216,11 @@ so long generations do not silently truncate:
 The `stream` flag on `OperateRequest` (set by `StreamLoop`, and by
 `OperateLoop` when the adapter streams) tells adapters which transport the
 request uses. Callers override per model via `modelOptions` (`max_tokens` for
-Anthropic, `maxOutputTokens` for Google). OpenAI, xAI, Meta, and OpenRouter
+Anthropic, `maxOutputTokens` for Google, `inferenceConfig.maxTokens` for
+Bedrock). Bedrock merges `inferenceConfig` from options into the built config
+rather than replacing it, so first-class `temperature` survives, and strips a
+`[region.]anthropic.` prefix so Claude routes resolve through the Anthropic
+patterns. A Bedrock model the table does not know keeps 4,096 (issue #644). OpenAI, xAI, Meta, and OpenRouter
 leave the limit unset. **Mistral is capped** at 32,768 on every transport
 even though it publishes no low ceiling: a Mistral model can degenerate into
 restating its answer when `format` and tools are combined, and uncapped that
@@ -1576,8 +1582,7 @@ again up to `APP_RETRIES` more times (default 2) and keeps the first attempt
 that meets its expectation. Every earlier attempt is recorded on the cell
 (`CellResult.retries`) and printed under FLAKY, and appended to the GitHub
 Actions job summary when `GITHUB_STEP_SUMMARY` is set, so a cell that only
-passes on a retry stays visible. A deterministic failure (a retired model's
-404) still fails after three attempts. `test/ocr.ts` retries a failed test the
+passes on a retry stays visible. A deterministic failure (a retired model's 404) still fails after three attempts. `test/ocr.ts` retries a failed test the
 same way and reports its own FLAKY block; its text checks collapse whitespace
 first, because LlamaParse fast once returned "Mock Page" split by whitespace
 the raw match missed.

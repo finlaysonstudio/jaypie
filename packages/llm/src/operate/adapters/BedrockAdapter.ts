@@ -31,6 +31,7 @@ import {
   isJsonSchema,
   naturalZodSchema,
   resolveCache,
+  resolveMaxOutputTokens,
 } from "../../util/index.js";
 import {
   ClassifiedError,
@@ -94,6 +95,12 @@ const BEDROCK_CLAUDE_PATTERN = /anthropic\.claude-[a-z]+-(?:4-[5-9]|[5-9])/;
  * not listed still drop it on the rejection (see `isTemperatureRejectedError`).
  */
 const BEDROCK_MODELS_WITHOUT_TEMPERATURE: RegExp[] = [/amazon\.ergo-/];
+
+/**
+ * Output token limit for models whose maximum `maxOutputTokens` does not
+ * know. Known models resolve their own maximum (issue #644).
+ */
+const DEFAULT_MAX_TOKENS = 4096;
 
 //
 //
@@ -350,7 +357,9 @@ export class BedrockAdapter extends BaseProviderAdapter {
       modelId: model,
       messages,
       inferenceConfig: {
-        maxTokens: 4096,
+        maxTokens:
+          resolveMaxOutputTokens(model, { stream: request.stream }) ??
+          DEFAULT_MAX_TOKENS,
       },
     };
 
@@ -454,7 +463,23 @@ export class BedrockAdapter extends BaseProviderAdapter {
     }
 
     if (request.providerOptions) {
+      // inferenceConfig merges so first-class settings survive a caller's
+      // providerOptions.inferenceConfig (#644)
+      const builtInference = bedrockRequest.inferenceConfig;
       Object.assign(bedrockRequest, request.providerOptions);
+      const optionInference = (
+        request.providerOptions as Partial<BedrockRequest>
+      ).inferenceConfig;
+      if (optionInference && typeof optionInference === "object") {
+        bedrockRequest.inferenceConfig = {
+          ...builtInference,
+          ...optionInference,
+          // First-class temperature takes precedence over providerOptions
+          ...(builtInference?.temperature !== undefined
+            ? { temperature: builtInference.temperature }
+            : {}),
+        };
+      }
     }
 
     return bedrockRequest;

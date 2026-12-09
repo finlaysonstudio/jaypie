@@ -132,6 +132,65 @@ describe("BedrockAdapter", () => {
       expect(result.inferenceConfig.temperature).toBe(0.5);
     });
 
+    describe("maxTokens (#644)", () => {
+      type Built = {
+        inferenceConfig: { maxTokens?: number; temperature?: number };
+      };
+
+      it("Resolves Ergo to the non-streaming cap", () => {
+        const result = adapter.buildRequest({
+          ...baseRequest,
+          model: "global.amazon.ergo-1.0",
+        }) as Built;
+        expect(result.inferenceConfig.maxTokens).toBe(16384);
+      });
+
+      it("Resolves Ergo to its model maximum when streaming", () => {
+        const result = adapter.buildRequest({
+          ...baseRequest,
+          model: "global.amazon.ergo-1.0",
+          stream: true,
+        }) as Built;
+        expect(result.inferenceConfig.maxTokens).toBe(131072);
+      });
+
+      it("Resolves Bedrock Claude routes through the Anthropic table", () => {
+        const result = adapter.buildRequest({
+          ...baseRequest,
+          model: "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+          stream: true,
+        }) as Built;
+        expect(result.inferenceConfig.maxTokens).toBe(64000);
+      });
+
+      it("Falls back to 4096 for models with unknown maximums", () => {
+        const result = adapter.buildRequest({
+          ...baseRequest,
+          model: "meta.llama3-70b-instruct-v1:0",
+        }) as Built;
+        expect(result.inferenceConfig.maxTokens).toBe(4096);
+      });
+
+      it("Merges providerOptions.inferenceConfig into the built config", () => {
+        const result = adapter.buildRequest({
+          ...baseRequest,
+          providerOptions: { inferenceConfig: { maxTokens: 8192 } },
+          temperature: 0,
+        }) as Built;
+        expect(result.inferenceConfig.maxTokens).toBe(8192);
+        expect(result.inferenceConfig.temperature).toBe(0);
+      });
+
+      it("First-class temperature wins over providerOptions", () => {
+        const result = adapter.buildRequest({
+          ...baseRequest,
+          providerOptions: { inferenceConfig: { temperature: 1 } },
+          temperature: 0.2,
+        }) as Built;
+        expect(result.inferenceConfig.temperature).toBe(0.2);
+      });
+    });
+
     it("Skips system role messages", () => {
       const result = adapter.buildRequest({
         ...baseRequest,
