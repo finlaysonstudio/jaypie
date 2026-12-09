@@ -375,7 +375,12 @@ Rates are the standard short-context text tier — introductory, batch, flex,
 priority, fast-mode, and data-residency pricing are excluded, as are long-prompt
 surcharges. Amazon's Nova models (`MODEL.NOVA_PRO`, `MODEL.NOVA_LITE`) are
 priced at the standard US on-demand rate from the AWS Price List API, where a
-cache write is a published `0`. Gateway routes are deliberately absent:
+cache write is a published `0`. Amazon's Ergo (`MODEL.ERGO`) is priced from its
+Bedrock model card on both cross-Region profiles (`global.` and `us.`); the
+in-Region `amazon.ergo-1.0` is not invocable. Ergo rejects `temperature`, so
+`BedrockAdapter` omits it for any `amazon.ergo-` id, and any other Bedrock
+model that rejects it (worded "deprecated" or "doesn't support") is remembered
+and retried without it (issue #641). Gateway routes are deliberately absent:
 `MODEL.OPENROUTER.*`, and any Bedrock id reselling a third-party model, cost per
 route and per region, so no single rate is correct. Unlisted ids return
 `undefined`; callers must handle a miss.

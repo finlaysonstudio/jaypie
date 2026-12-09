@@ -128,13 +128,26 @@ describe("Constants", () => {
       expect(MODEL.OPENROUTER.SONNET).toBe("anthropic/claude-sonnet-5.5");
     });
 
-    it("Exposes Amazon's Nova models as first-class ids", () => {
+    it("Exposes Amazon's Ergo and Nova models as first-class ids", () => {
+      expect(MODEL.ERGO).toBe("global.amazon.ergo-1.0");
       expect(MODEL.NOVA_PRO).toBe("amazon.nova-pro-v1:0");
       expect(MODEL.NOVA_LITE).toBe("us.amazon.nova-2-lite-v1:0");
     });
 
-    it("Catalogs Nova as the only Bedrock-served models", () => {
-      for (const model of [MODEL.NOVA_LITE, MODEL.NOVA_PRO]) {
+    it("Catalogs Ergo and Nova as the only Bedrock-served models", () => {
+      for (const model of [MODEL.ERGO, MODEL.NOVA_LITE, MODEL.NOVA_PRO]) {
+        expect(determineModelProvider(model).provider).toBe(
+          PROVIDER.BEDROCK.NAME,
+        );
+      }
+    });
+
+    it("Resolves every Ergo profile to Bedrock", () => {
+      for (const model of [
+        "amazon.ergo-1.0",
+        "global.amazon.ergo-1.0",
+        "us.amazon.ergo-1.0",
+      ]) {
         expect(determineModelProvider(model).provider).toBe(
           PROVIDER.BEDROCK.NAME,
         );
@@ -222,6 +235,21 @@ describe("Constants", () => {
       for (const alias of aliasModels) {
         expect(COST[alias]).toBeUndefined();
       }
+    });
+
+    it("Prices both Ergo cross-Region profiles", () => {
+      expect(COST["global.amazon.ergo-1.0"]).toEqual({
+        cachedInputRead: 0.03,
+        cachedInputWrite: 1.25,
+        input: 1.0,
+        output: 3.0,
+      });
+      expect(COST["us.amazon.ergo-1.0"]).toEqual({
+        cachedInputRead: 0.033,
+        cachedInputWrite: 1.375,
+        input: 1.1,
+        output: 3.3,
+      });
     });
 
     it("Prices the Bedrock default, an Amazon-native model", () => {

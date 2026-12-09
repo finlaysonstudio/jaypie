@@ -87,6 +87,14 @@ type BedrockUsage = {
  */
 const BEDROCK_CLAUDE_PATTERN = /anthropic\.claude-[a-z]+-(?:4-[5-9]|[5-9])/;
 
+/**
+ * Bedrock models known to reject `temperature`, matched anywhere in the id so
+ * the `us.` and `global.` inference profiles are covered. Listed models skip
+ * the field up front rather than spending a 400 on the first request. Models
+ * not listed still drop it on the rejection (see `isTemperatureRejectedError`).
+ */
+const BEDROCK_MODELS_WITHOUT_TEMPERATURE: RegExp[] = [/amazon\.ergo-/];
+
 //
 //
 // Helpers
@@ -180,9 +188,18 @@ function isOutputConfigUnsupportedError(error: unknown): boolean {
   return /outputConfig|output_config/i.test(msg);
 }
 
-function isTemperatureDeprecationError(error: unknown): boolean {
+/**
+ * A rejection of the `temperature` field. Bedrock words it either as a
+ * deprecation or as missing support: Ergo answers "This model doesn't support
+ * the temperature field" (issue #641).
+ */
+const TEMPERATURE_REJECTION_PATTERN =
+  /temperature.*(?:deprecated|not support|n't support|unsupported)|(?:deprecated|not support|n't support|unsupported).*temperature/i;
+
+/** Exported for tests; not part of the package's public surface. */
+export function isTemperatureRejectedError(error: unknown): boolean {
   const msg = (error as Error)?.message ?? "";
-  return /temperature.*deprecated|deprecated.*temperature/i.test(msg);
+  return TEMPERATURE_REJECTION_PATTERN.test(msg);
 }
 
 /** Exported for tests; not part of the package's public surface. */
@@ -257,6 +274,9 @@ export class BedrockAdapter extends BaseProviderAdapter {
   }
 
   private supportsTemperature(model: string): boolean {
+    if (BEDROCK_MODELS_WITHOUT_TEMPERATURE.some((p) => p.test(model))) {
+      return false;
+    }
     return !this._modelsWithoutTemperature.has(model);
   }
 
@@ -531,7 +551,7 @@ export class BedrockAdapter extends BaseProviderAdapter {
     } catch (error) {
       if (
         bedrockRequest.inferenceConfig?.temperature !== undefined &&
-        isTemperatureDeprecationError(error)
+        isTemperatureRejectedError(error)
       ) {
         this.rememberModelRejectsTemperature(
           bedrockRequest.modelId || this.defaultModel,

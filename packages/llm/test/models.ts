@@ -130,6 +130,8 @@ const MATRIX_EXPECT: Record<
   // skips. The `structured` evidence from issue #438 (12 of 13 samples) was
   // measured against qwen3p7-plus and does not carry over to the new model.
   [MODEL.FIREWORKS.QWEN]: { pdf: "skip" },
+  // Ergo takes text only (model card, 2026-12-08): no image or document input.
+  [MODEL.ERGO]: { image: "skip", pdf: "skip" },
   // MODEL.GROK carried `pdf: "skip"` while the alias named Grok 4.5, which read
   // the fixture PDF in only 2 of 9 live samples (2026-08-02) — the other seven
   // narrated a tool call in a cell that configures no tools and returned none
