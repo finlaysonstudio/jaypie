@@ -440,6 +440,20 @@ await Llm.operate(prompt, {
 });
 ```
 
+### Bedrock
+
+`inferenceConfig.maxTokens` defaults to the model's maximum output (capped at
+16,384 for non-streaming requests). Models without a known maximum use 4,096.
+`inferenceConfig` from options merges into the built config, so `temperature`
+is kept:
+
+```typescript
+await Llm.operate(prompt, {
+  model: LLM.MODEL.ERGO,
+  modelOptions: { bedrock: { inferenceConfig: { maxTokens: 65536 } } },
+});
+```
+
 ### OpenAI
 
 ```typescript

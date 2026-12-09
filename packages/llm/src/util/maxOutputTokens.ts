@@ -11,8 +11,12 @@ import { PROVIDER } from "../constants.js";
 // full model maximum. `operate()` streams its transport internally on
 // Anthropic, Google, Mistral, OpenAI, xAI, and Meta (issue #603), so the cap
 // now binds only `send()` and the adapters that still send non-streaming
-// requests (Bedrock, Fireworks, OpenRouter).
+// requests (Bedrock without streaming, Fireworks, OpenRouter).
 const NON_STREAMING_MAX_TOKENS = PROVIDER.ANTHROPIC.MAX_TOKENS.DEFAULT;
+
+// Bedrock routes Claude as `[region.]anthropic.<model>`; stripping the prefix
+// lets those ids resolve through the Anthropic patterns below.
+const BEDROCK_ANTHROPIC_PREFIX = /^(?:[a-z-]+\.)?anthropic\./;
 
 // Maximum output tokens by model; first match wins.
 // Providers without low output ceilings (OpenAI, xAI) are intentionally
@@ -25,6 +29,10 @@ const MODEL_MAX_OUTPUT_TOKENS: { pattern: RegExp; tokens: number }[] = [
   { pattern: /claude-haiku-([5-9]|\d{2,})/, tokens: 128_000 },
   { pattern: /haiku/, tokens: 64_000 },
   { pattern: /claude|fable|mythos|opus|sonnet/, tokens: 128_000 },
+  // Amazon (Bedrock) — limits confirmed live against Converse (2026-12-09)
+  { pattern: /amazon\.ergo/, tokens: 131_072 },
+  { pattern: /amazon\.nova-2-/, tokens: 65_535 },
+  { pattern: /amazon\.nova-(lite|micro|pro)-v1/, tokens: 10_000 },
   // Google — https://ai.google.dev/gemini-api/docs/models
   { pattern: /gemini-(2\.5|3|4)/, tokens: 65_536 },
   { pattern: /gemini/, tokens: 8_192 },
@@ -49,8 +57,9 @@ const MODEL_MAX_OUTPUT_TOKENS: { pattern: RegExp; tokens: number }[] = [
  * Maximum output tokens the model supports, or undefined when unknown.
  */
 export function maxOutputTokens(model: string): number | undefined {
+  const normalized = model.replace(BEDROCK_ANTHROPIC_PREFIX, "");
   const match = MODEL_MAX_OUTPUT_TOKENS.find(({ pattern }) =>
-    pattern.test(model),
+    pattern.test(normalized),
   );
   return match?.tokens;
 }
