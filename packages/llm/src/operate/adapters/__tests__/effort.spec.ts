@@ -139,6 +139,13 @@ describe("effort mapping util", () => {
     });
   });
 
+  it("Meta reaches max on Muse Wonder", () => {
+    expect(toMetaEffort(EFFORT.HIGHEST, { model: MODEL.MUSE_WONDER })).toEqual({
+      papered: false,
+      value: "max",
+    });
+  });
+
   it("Meta walks minimal..xhigh and reaches max only on muse-spark-1.3", () => {
     const standard = { model: MODEL.MUSE_SPARK };
     expect(toMetaEffort(EFFORT.LOWEST, standard)).toEqual({
@@ -414,6 +421,13 @@ describe("MetaAdapter effort", () => {
     expect(result.reasoning).toEqual({ effort: "max", summary: "auto" });
   });
 
+  it("sets reasoning.effort on Muse Wonder", () => {
+    const result = metaAdapter.buildRequest(
+      requestFor(MODEL.MUSE_WONDER, { effort: EFFORT.HIGHEST }),
+    ) as Record<string, unknown>;
+    expect(result.reasoning).toEqual({ effort: "max", summary: "auto" });
+  });
+
   it("logs at debug when highest clamps to xhigh on the contributor id", () => {
     const debug = vi.spyOn(log, "debug").mockImplementation(() => {});
     const result = metaAdapter.buildRequest(
@@ -474,6 +488,20 @@ describe("GoogleAdapter effort", () => {
       requestFor("gemini-4-argon", { effort: EFFORT.LOWEST }),
     );
     expect(result.config?.thinkingConfig).toEqual({ thinkingLevel: "LOW" });
+  });
+
+  it("sets thinkingLevel for Gemini Helium, which carries no 4 in its id", () => {
+    const result = googleAdapter.buildRequest(
+      requestFor("gemini-helium", { effort: EFFORT.MEDIUM }),
+    );
+    expect(result.config?.thinkingConfig).toEqual({ thinkingLevel: "MEDIUM" });
+    // Helium accepts MINIMAL, which the gemini-4 ids reject
+    const lowest = googleAdapter.buildRequest(
+      requestFor("gemini-helium", { effort: EFFORT.LOWEST }),
+    );
+    expect(lowest.config?.thinkingConfig).toEqual({
+      thinkingLevel: "MINIMAL",
+    });
   });
 
   it("sets thinkingBudget for Gemini 2.5", () => {

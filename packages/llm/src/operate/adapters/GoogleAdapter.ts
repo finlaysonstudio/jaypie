@@ -75,7 +75,8 @@ const STRUCTURED_OUTPUT_TOOL_NAME = "structured_output";
 // native structured output via `responseJsonSchema`. Earlier Gemini families
 // (including 2.5 thinking) do not support the combo and fall back to the
 // legacy `structured_output` fake-tool emulation.
-const GEMINI_3_PATTERN = /^gemini-[34]/;
+// Gemini Helium belongs to the Gemini 4 line despite carrying no "4" in its id.
+const GEMINI_3_PATTERN = /^gemini-([34]|helium)/;
 
 // Gemini 4 takes the same `thinkingLevel` enum as 3.x but rejects MINIMAL.
 const GEMINI_4_PATTERN = /^gemini-4/;

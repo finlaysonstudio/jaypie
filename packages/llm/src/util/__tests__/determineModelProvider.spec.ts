@@ -494,7 +494,11 @@ describe("determineModelProvider", () => {
       });
 
       it("Identifies every cataloged Meta id", () => {
-        for (const model of [MODEL.MUSE_SPARK, MODEL.MUSE_SPARK_CONTRIBUTOR]) {
+        for (const model of [
+          MODEL.MUSE_SPARK,
+          MODEL.MUSE_SPARK_CONTRIBUTOR,
+          MODEL.MUSE_WONDER,
+        ]) {
           const result = determineModelProvider(model);
           expect(result).toEqual({ model, provider: PROVIDER.META.NAME });
         }

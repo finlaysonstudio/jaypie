@@ -121,6 +121,32 @@ describe("Constants", () => {
       }
     });
 
+    it("Catalogs Muse Wonder and prices it", () => {
+      expect(MODEL.MUSE_WONDER).toBe("muse-wonder-1.0");
+      expect(COST[MODEL.MUSE_WONDER]).toBeObject();
+    });
+
+    it("Catalogs the Gemini 4 line and Helium", () => {
+      expect(MODEL.GEMINI_CARBON).toBe("gemini-4-carbon");
+      expect(MODEL.GEMINI_HELIUM).toBe("gemini-helium");
+      expect(MODEL.GEMINI_HYDROGEN).toBe("gemini-4-hydrogen");
+      expect(MODEL.GEMINI_NEON).toBe("gemini-4-neon");
+      for (const model of [
+        MODEL.GEMINI_CARBON,
+        MODEL.GEMINI_HELIUM,
+        MODEL.GEMINI_HYDROGEN,
+        MODEL.GEMINI_NEON,
+      ]) {
+        expect(determineModelProvider(model).provider).toBe(
+          PROVIDER.GOOGLE.NAME,
+        );
+      }
+    });
+
+    it("Keeps the retired Gemini Argon priced", () => {
+      expect(COST[MODEL.GEMINI_ARGON]).toBeObject();
+    });
+
     it("Exposes an OpenRouter subtree of provider-prefixed routes", () => {
       expect(MODEL.OPENROUTER).toBeObject();
       expect(MODEL.OPENROUTER.GLM).toBe("z-ai/glm-5.3-flash");

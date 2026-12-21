@@ -14,7 +14,11 @@ import { MODEL } from "../constants.js";
  * keys, or too costly to exercise on every keyed run. Add ids here to drop them
  * from the traversals below without editing each spec.
  */
-export const HOT_EXCLUDE = new Set<string>([MODEL.MYTHOS]);
+export const HOT_EXCLUDE = new Set<string>([
+  MODEL.MYTHOS,
+  // Removed from the Meta Model API on 2026-12-16; requests fail.
+  MODEL.MUSE_SPARK_CONTRIBUTOR,
+]);
 
 // Deduped: catalog aliases may share an id (DEEPSEEK and DEEPSEEK_FLASH)
 const exclude = (models: string[]): string[] =>
@@ -30,17 +34,20 @@ export const HOT_MODELS = {
   ]),
   fireworks: exclude(Object.values(MODEL.FIREWORKS)),
   google: exclude([
-    MODEL.GEMINI_ARGON,
+    MODEL.GEMINI_CARBON,
     MODEL.GEMINI_FLASH,
     MODEL.GEMINI_FLASH_LITE,
+    MODEL.GEMINI_HELIUM,
+    MODEL.GEMINI_HYDROGEN,
+    MODEL.GEMINI_NEON,
     MODEL.GEMINI_PRO,
   ]),
-  meta: exclude([MODEL.MUSE_SPARK, MODEL.MUSE_SPARK_CONTRIBUTOR]),
-  mistral: exclude([
-    MODEL.MISTRAL.LARGE,
-    MODEL.MISTRAL.MEDIUM,
-    MODEL.MISTRAL.SMALL,
+  meta: exclude([
+    MODEL.MUSE_SPARK,
+    MODEL.MUSE_SPARK_CONTRIBUTOR,
+    MODEL.MUSE_WONDER,
   ]),
+  mistral: exclude([MODEL.MISTRAL.LARGE, MODEL.MISTRAL.SMALL]),
   openai: exclude([MODEL.ASTRA, MODEL.LUNA, MODEL.SOL, MODEL.TERRA]),
   openrouter: exclude(Object.values(MODEL.OPENROUTER)),
   xai: exclude([MODEL.GROK]),

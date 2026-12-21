@@ -34,7 +34,7 @@ const MODEL_MAX_OUTPUT_TOKENS: { pattern: RegExp; tokens: number }[] = [
   { pattern: /amazon\.nova-2-/, tokens: 65_535 },
   { pattern: /amazon\.nova-(lite|micro|pro)-v1/, tokens: 10_000 },
   // Google — https://ai.google.dev/gemini-api/docs/models
-  { pattern: /gemini-(2\.5|3|4)/, tokens: 65_536 },
+  { pattern: /gemini-(2\.5|3|4|helium)/, tokens: 65_536 },
   { pattern: /gemini/, tokens: 8_192 },
   // Mistral — https://docs.mistral.ai/models/overview
   // Listed not because Mistral publishes a low ceiling (context is 256K) but

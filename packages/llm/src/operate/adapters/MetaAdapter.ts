@@ -13,7 +13,7 @@ import { OpenAiAdapter } from "./OpenAiAdapter.js";
 const HTTP_PAYMENT_REQUIRED = 402;
 
 /** Every Muse Spark id reasons; `reasoning.effort` and summaries apply. */
-const REASONING_MODEL_PATTERN = /^muse-spark/;
+const REASONING_MODEL_PATTERN = /^muse-(spark|wonder)/;
 
 //
 //
@@ -41,11 +41,11 @@ function isPaymentRequiredError(error: unknown): boolean {
  * Divergences handled here:
  * - `user` is deprecated on Meta in favor of `safety_identifier`, so the
  *   field is renamed on the outgoing request.
- * - Reasoning is gated by the `muse-spark` name rather than OpenAI's
+ * - Reasoning is gated by the `muse-spark` and `muse-wonder` names rather than OpenAI's
  *   `gpt-5+` / o-series patterns, for both `reasoning.effort` and
  *   `reasoning.summary`.
  * - The effort ladder is minimal..max, with `max` limited to the Standard-tier
- *   `muse-spark-1.3`; `none` is rejected and never emitted.
+ *   `muse-spark-1.3` and `muse-wonder`; `none` is rejected and never emitted.
  * - A 402 is a billing failure, not a transient fault, and is not retried.
  */
 export class MetaAdapter extends OpenAiAdapter {
