@@ -52,9 +52,10 @@ export const MODEL = {
   // Fireworks (serverless open models; ids provided by operator)
   FIREWORKS: {
     // deepseek-v4-pro-0813 left serverless on 2026-09-26 (supportsServerless:
-    // false, no deprecation date); DEEPSEEK now shares the flash id
-    DEEPSEEK: "accounts/fireworks/models/deepseek-v4p1-flash",
-    DEEPSEEK_FLASH: "accounts/fireworks/models/deepseek-v4p1-flash",
+    // false, no deprecation date); DEEPSEEK now shares the flash id. Both name
+    // the 1214 checkpoint as of 2026-12-20; no V4.1 Pro is on serverless.
+    DEEPSEEK: "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+    DEEPSEEK_FLASH: "accounts/fireworks/models/deepseek-v4p1-flash-1214",
     GLM: "accounts/fireworks/models/glm-5p3",
     GLM_FLASH: "accounts/fireworks/models/glm-5p3-flash",
     /**
@@ -68,8 +69,9 @@ export const MODEL = {
      * requests return "Model not found". Use another `MODEL.FIREWORKS.*` id.
      */
     INKLING: "accounts/fireworks/models/inkling",
-    KIMI: "accounts/fireworks/models/kimi-k3",
-    MINIMAX: "accounts/fireworks/models/minimax-m3",
+    KIMI: "accounts/fireworks/models/kimi-k3p1-pro",
+    MINIMAX: "accounts/fireworks/models/minimax-m4",
+    MINIMAX_FLASH: "accounts/fireworks/models/minimax-m3p1-flash",
     // Muse Glimmer is deliberately absent. muse-glimmer-30b ignores the native
     // response_format and answers a format request in prose, then writes the
     // corrective turn's tool call as *text*
@@ -87,12 +89,23 @@ export const MODEL = {
     // operate(), so the model is not listed as supported. Its COST entry is
     // retained per policy.
     // NEMOTRON_LIGHTNING: "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b",
-    QWEN: "accounts/fireworks/models/qwen3p8-max",
+    QWEN: "accounts/fireworks/models/qwen4-max",
   },
-  // Google
+  // Google. Gemini 4 ranks Carbon > Neon > Hydrogen, with Helium succeeding
+  // Hydrogen at the same price (verified 2026-12-20). Helium's id carries no
+  // "4"; Google gives no reason.
+  /**
+   * @deprecated Google deprecated Argon; since 2026-12-15 existing projects
+   * route to gemini-4-carbon at Carbon rates and new projects cannot call it.
+   * Use MODEL.GEMINI_CARBON.
+   */
   GEMINI_ARGON: "gemini-4-argon",
+  GEMINI_CARBON: "gemini-4-carbon",
   GEMINI_FLASH: "gemini-3.8-flash",
   GEMINI_FLASH_LITE: "gemini-3.5-flash-lite",
+  GEMINI_HELIUM: "gemini-helium",
+  GEMINI_HYDROGEN: "gemini-4-hydrogen",
+  GEMINI_NEON: "gemini-4-neon",
   GEMINI_PRO: "gemini-3.1-pro-preview",
   // LlamaCloud (LlamaParse; https://developers.llamaindex.ai/python/cloud/llamaparse)
   // Document extraction over the Parse API v2, not chat completions. The
@@ -109,15 +122,18 @@ export const MODEL = {
   },
   // Meta (Model API; https://dev.meta.ai/docs/models)
   MUSE_SPARK: "muse-spark-1.3",
-  // Contributor tier: prompts and completions may train Meta models, so this
-  // is an explicit opt-in and never PROVIDER.META.DEFAULT. 100 RPM, and
-  // reasoning.effort `max` is not available (it clamps to `xhigh`).
+  /**
+   * @deprecated Meta removed every `-contributor` id from the Model API on
+   * 2026-12-16; requests fail. Use MODEL.MUSE_SPARK.
+   */
   MUSE_SPARK_CONTRIBUTOR: "muse-spark-1.3-contributor",
+  // Meta's larger model for long-running work (preview as of 2026-12-20).
+  // Takes the same requests as Muse Spark and accepts reasoning.effort `max`.
+  MUSE_WONDER: "muse-wonder-1.0",
   // Mistral
   MISTRAL: {
-    // Large 4, in public preview since 2026-10-06. Mistral still points
-    // mistral-large-latest at mistral-large-2512 (Large 3) as of 2026-10-09.
-    // Two known gaps, both verified live that day: it cannot combine tools
+    // Large 4, GA (public preview from 2026-10-06; GA per the model card as
+    // of 2026-12-20). Two known gaps, both verified live on 2026-10-09: it cannot combine tools
     // with response_format (marked in FORMAT_WITH_TOOLS_UNSUPPORTED), and its
     // document_url input answers "The model `mistral-ocr-2512` does not exist
     // for router `ocr`", so PDFs fail until Mistral fixes the route.
@@ -128,6 +144,11 @@ export const MODEL = {
     // observed emitting concatenated JSON as the tool *name* and hanging a
     // request to a headers timeout. That limit is now marked in
     // FORMAT_WITH_TOOLS_UNSUPPORTED rather than keeping the model out.
+    /**
+     * @deprecated Mistral deprecated Medium 3.5 on 2026-10-31 (retires
+     * 2027-04-30) and names Large 4 for new integrations. Use
+     * MODEL.MISTRAL.LARGE.
+     */
     MEDIUM: "mistral-medium-3-5", // mistral-medium-latest
     // Document extraction over POST /v1/ocr, not chat completions. Priced per
     // page, so it carries no COST entry and is excluded from the chat matrix.
@@ -135,9 +156,9 @@ export const MODEL = {
     SMALL: "mistral-small-2603", // mistral-small-latest
   },
   // OpenAI
-  ASTRA: "gpt-6-astra",
-  SOL: "gpt-6-sol",
-  TERRA: "gpt-5.6-terra",
+  ASTRA: "gpt-6.3-astra",
+  SOL: "gpt-6.2-sol",
+  TERRA: "gpt-6.1-terra",
   LUNA: "gpt-6-luna",
   /** @deprecated use MODEL.SOL (gpt-6-sol) */
   GPT: "gpt-5.5",
@@ -150,7 +171,9 @@ export const MODEL = {
   // and `jev-preview` are aliases TypeSafe repoints; COST is keyed by literal
   // id, so the catalog names the version it prices. Both aliases still route
   // to the provider through MODEL_MATCH_WORDS.
-  JEV: "jev-1.13.0",
+  // 1.16 is TypeSafe's first long-term-support release (2026-12-16), supported
+  // through at least 2028-12-16. 1.15 was never public.
+  JEV: "jev-1.16.0",
   // xAI
   // Pinned to a literal version rather than the `grok-latest` alias. COST is
   // keyed by literal id, so an alias xAI repoints would leave the catalog
@@ -164,7 +187,7 @@ export const MODEL = {
   OPENROUTER: {
     GLM: "z-ai/glm-5.3-flash",
     LUNA: "openai/gpt-6-luna",
-    MIMO: "xiaomi/mimo-v2.6-flash",
+    MIMO: "xiaomi/mimo-v2.6-flash-mopd",
     SONNET: "anthropic/claude-sonnet-5.5",
   },
 };
@@ -423,6 +446,11 @@ export const COST: Record<string, LlmModelCost> = {
     input: 0.3,
     output: 1.2,
   },
+  "accounts/fireworks/models/deepseek-v4p1-flash-1214": {
+    cachedInputRead: 0.003,
+    input: 0.15,
+    output: 0.6,
+  },
   // Superseded by glm-5p3 on 2026-09-23; priced here so historic usage stays
   // replayable.
   "accounts/fireworks/models/glm-5p2": {
@@ -462,6 +490,11 @@ export const COST: Record<string, LlmModelCost> = {
     input: 3.0,
     output: 15.0,
   },
+  "accounts/fireworks/models/kimi-k3p1-pro": {
+    cachedInputRead: 0.2,
+    input: 2.0,
+    output: 10.0,
+  },
   // Withdrawn from serverless 2026-08-27, superseded by minimax-m3; priced per
   // policy so historical tallies still resolve.
   "accounts/fireworks/models/minimax-m2p7": {
@@ -474,6 +507,10 @@ export const COST: Record<string, LlmModelCost> = {
     input: 0.3,
     output: 1.2,
   },
+  // Fireworks publishes no cached-input rate for M3.1 Flash or M4
+  // (2026-12-20), so cache reads bill at input until one is listed.
+  "accounts/fireworks/models/minimax-m3p1-flash": { input: 0.15, output: 0.6 },
+  "accounts/fireworks/models/minimax-m4": { input: 0.8, output: 3.1 },
   // Never cataloged; priced so a caller passing the literal id can still cost
   // it. See the note in MODEL.FIREWORKS for why it is absent.
   "accounts/fireworks/models/muse-glimmer-30b": {
@@ -508,6 +545,11 @@ export const COST: Record<string, LlmModelCost> = {
     input: 2.0,
     output: 6.0,
   },
+  "accounts/fireworks/models/qwen4-max": {
+    cachedInputRead: 0.075,
+    input: 1.5,
+    output: 4.5,
+  },
   // Google — https://ai.google.dev/gemini-api/docs/pricing
   "gemini-2.5-flash": { cachedInputRead: 0.03, input: 0.3, output: 2.5 },
   "gemini-3.1-flash-lite": {
@@ -532,6 +574,13 @@ export const COST: Record<string, LlmModelCost> = {
   // Argon carries an introductory rate ($2/$10, cache $0.10) through
   // 2026-11-30. These are the standard rates that take over on 2026-12-01.
   "gemini-4-argon": { cachedInputRead: 0.2, input: 4.0, output: 20.0 },
+  // Gemini 4 and Helium carry one standard rate with no short-context split
+  // (verified 2026-12-20). Cache writes rise to 1.25x input on 2027-01-12;
+  // Google's implicit cache writes are otherwise free and not modeled.
+  "gemini-4-carbon": { cachedInputRead: 0.2, input: 4.0, output: 20.0 },
+  "gemini-4-hydrogen": { cachedInputRead: 0.075, input: 1.5, output: 7.5 },
+  "gemini-4-neon": { cachedInputRead: 0.15, input: 3.0, output: 15.0 },
+  "gemini-helium": { cachedInputRead: 0.075, input: 1.5, output: 7.5 },
   // OpenAI — https://developers.openai.com/api/docs/pricing
   "gpt-5.4": { cachedInputRead: 0.25, input: 2.5, output: 15.0 },
   "gpt-5.4-mini": { cachedInputRead: 0.075, input: 0.75, output: 4.5 },
@@ -550,6 +599,11 @@ export const COST: Record<string, LlmModelCost> = {
   "gpt-6-astra": { cachedInputRead: 1.0, input: 10.0, output: 50.0 },
   "gpt-6-luna": { cachedInputRead: 0.01, input: 0.1, output: 0.5 },
   "gpt-6-sol": { cachedInputRead: 0.2, input: 2.0, output: 10.0 },
+  // GPT-6.1 Terra, GPT-6.2 Sol, and GPT-6.3 Astra (verified 2026-12-20).
+  // Astra's 272K+ long-context tier ($16 / $0.80 / $60) is excluded.
+  "gpt-6.1-terra": { cachedInputRead: 0.05, input: 1.0, output: 5.0 },
+  "gpt-6.2-sol": { cachedInputRead: 0.1, input: 2.0, output: 10.0 },
+  "gpt-6.3-astra": { cachedInputRead: 0.4, input: 8.0, output: 40.0 },
   // xAI — https://docs.x.ai/docs/models
   // Rates are the sub-200K tier; xAI doubles every figure at or above 200K
   // input tokens, which is the long-prompt surcharge COST excludes by policy.
@@ -596,8 +650,10 @@ export const COST: Record<string, LlmModelCost> = {
   // Every Muse Spark id serves a 1,048,576-token context. Reasoning tokens
   // bill as output. The `-contributor` ids are the same models at a discount
   // in exchange for data use: prompts and completions may train Meta models.
-  // `reasoning.effort: "max"` is accepted only on muse-spark-1.3 (Standard);
-  // every other id tops out at `xhigh`. Muse Image ($0.01/image) and Muse
+  // `reasoning.effort: "max"` is accepted only on muse-spark-1.3 (Standard)
+  // and muse-wonder-1.0; every other id tops out at `xhigh`. The
+  // `-contributor` ids were removed from the API on 2026-12-16 and keep their
+  // prices per policy. Muse Image ($0.01/image) and Muse
   // Voice Transcribe ($0.18/hour) bill by units LlmModelCost cannot express and
   // are unpriced. Muse Glimmer is open-weight and not served by this API; the
   // Fireworks-hosted `muse-glimmer-30b` above is unrelated to these rows.
@@ -614,6 +670,8 @@ export const COST: Record<string, LlmModelCost> = {
     input: 0.1,
     output: 0.2,
   },
+  // Muse Wonder has no contributor tier on pay-as-you-go (2026-12-20).
+  "muse-wonder-1.0": { cachedInputRead: 0.2, input: 4.0, output: 20.0 },
   // Mistral — https://docs.mistral.ai/models/overview
   // Cached prompt tokens bill at 10% of the standard input rate. Note the
   // marketing FAQ at mistral.ai/pricing still quotes $2/$6 for "Mistral
@@ -642,6 +700,9 @@ export const COST: Record<string, LlmModelCost> = {
   // are free: a System One answer is a handful of numbers, and TypeSafe does
   // not bill them.
   "jev-1.13.0": { input: 0.042, output: 0 },
+  // 1.16 bills $0.021 through 2026-12-31, an introductory rate; $0.042 is
+  // the standard rate from 2027-01-01.
+  "jev-1.16.0": { input: 0.042, output: 0 },
 };
 
 /**

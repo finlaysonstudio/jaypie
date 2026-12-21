@@ -59,9 +59,10 @@ LlamaCloud serves LlamaParse, which extracts documents and generates no text. Th
 ### Model Constants
 
 - **`PROVIDER.<name>.DEFAULT`** — the single default model per provider (above), used when no `model` is given.
-- **`LLM.MODEL.*`** — the named model catalog (e.g. `MODEL.SONNET`, `MODEL.ASTRA`, `MODEL.SOL`, `MODEL.GEMINI_ARGON`, `MODEL.GEMINI_FLASH`, `MODEL.GROK`, `MODEL.MUSE_SPARK`, `MODEL.MUSE_SPARK_CONTRIBUTOR`, `MODEL.ERGO`, `MODEL.NOVA_PRO`, `MODEL.NOVA_LITE`), plus three nested subtrees: `MODEL.FIREWORKS.*` for Fireworks serverless models (`DEEPSEEK`, `DEEPSEEK_FLASH`, `GLM`, `GLM_FLASH`, `KIMI`, `MINIMAX`, `NEMOTRON`, `QWEN`; `GPT_OSS` and `INKLING` are deprecated, retired from serverless 2026-11-07), `MODEL.MISTRAL.*` (`LARGE`, `MEDIUM`, `OCR`, `SMALL`), `MODEL.LLAMAPARSE.*` for LlamaParse tiers (`FAST`, `COST_EFFECTIVE`, `AGENTIC`, `AGENTIC_PLUS`), and `MODEL.OPENROUTER.*` for provider-prefixed routes (`GLM`, `LUNA`, `MIMO`, `SONNET`). Pick specific models from here. `MODEL.MISTRAL.OCR` and `MODEL.LLAMAPARSE.*` are document-extraction engines reached through `Llm.ocr`, not chat completions: they are priced per page in `LLM.PAGE_COST` (USD per 1,000 pages, keyed by literal id) and carry no `COST` entry. Amazon's Ergo and Nova models are first-class ids served over Bedrock (Ergo is text-only and rejects `temperature`, which the adapter omits); Bedrock's third-party routes are not catalogued — pass the literal id (e.g. `us.anthropic.claude-sonnet-4-6`) and `determineModelProvider` resolves it to `bedrock`.
+- **`LLM.MODEL.*`** — the named model catalog (e.g. `MODEL.SONNET`, `MODEL.ASTRA`, `MODEL.SOL`, `MODEL.GEMINI_CARBON`, `MODEL.GEMINI_NEON`, `MODEL.GEMINI_HYDROGEN`, `MODEL.GEMINI_HELIUM`, `MODEL.GEMINI_FLASH`, `MODEL.GROK`, `MODEL.MUSE_SPARK`, `MODEL.MUSE_WONDER`, `MODEL.ERGO`, `MODEL.NOVA_PRO`, `MODEL.NOVA_LITE`), plus three nested subtrees: `MODEL.FIREWORKS.*` for Fireworks serverless models (`DEEPSEEK`, `DEEPSEEK_FLASH`, `GLM`, `GLM_FLASH`, `KIMI`, `MINIMAX`, `MINIMAX_FLASH`, `NEMOTRON`, `QWEN`; `GPT_OSS` and `INKLING` are deprecated, retired from serverless 2026-11-07), `MODEL.MISTRAL.*` (`LARGE`, `OCR`, `SMALL`; `MEDIUM` is deprecated), `MODEL.LLAMAPARSE.*` for LlamaParse tiers (`FAST`, `COST_EFFECTIVE`, `AGENTIC`, `AGENTIC_PLUS`), and `MODEL.OPENROUTER.*` for provider-prefixed routes (`GLM`, `LUNA`, `MIMO`, `SONNET`). Pick specific models from here. `MODEL.MISTRAL.OCR` and `MODEL.LLAMAPARSE.*` are document-extraction engines reached through `Llm.ocr`, not chat completions: they are priced per page in `LLM.PAGE_COST` (USD per 1,000 pages, keyed by literal id) and carry no `COST` entry. Amazon's Ergo and Nova models are first-class ids served over Bedrock (Ergo is text-only and rejects `temperature`, which the adapter omits); Bedrock's third-party routes are not catalogued — pass the literal id (e.g. `us.anthropic.claude-sonnet-4-6`) and `determineModelProvider` resolves it to `bedrock`.
 - **Bedrock output limit.** `inferenceConfig.maxTokens` resolves from the model's maximum output: 16,384 on `operate()` (non-streaming), the full maximum on `stream()` (Ergo 131,072, Nova 2 65,535, Nova v1 10,000; Claude routes use the Anthropic limits). Unknown Bedrock models keep 4,096. `providerOptions.inferenceConfig` merges into the built config, and first-class `temperature` wins.
-- `MODEL.MUSE_SPARK` and `MODEL.MUSE_SPARK_CONTRIBUTOR` are the same Meta model at two tiers. The contributor tier is roughly a tenth of the price because prompts and completions may train Meta models; it is limited to 100 RPM and does not accept `reasoning.effort: "max"`. It is an explicit opt-in: `PROVIDER.META.DEFAULT` is `MODEL.MUSE_SPARK`.
+- `MODEL.MUSE_WONDER` is Meta's larger model for long-running work (preview). It takes the same requests as Muse Spark and accepts `reasoning.effort: "max"`. `MODEL.MUSE_SPARK_CONTRIBUTOR` is deprecated: Meta removed every `-contributor` id from the Model API on 2026-12-16.
+- Gemini 4 ranks `MODEL.GEMINI_CARBON` > `MODEL.GEMINI_NEON` > `MODEL.GEMINI_HYDROGEN`; `MODEL.GEMINI_HELIUM` succeeds Hydrogen at the same price. `MODEL.GEMINI_ARGON` is deprecated: Google routes it to Carbon and refuses new projects.
 - The catalog is the **single source of truth for CI coverage**: `packages/llm/test/models.ts` derives the live capability matrix from `MODEL.*` plus each `PROVIDER.*.DEFAULT`, and the workflow shards it by provider. Adding a model to `MODEL.*` puts it under test; no id list exists anywhere else.
 - **Deprecated:** the size-tier map `PROVIDER.<name>.MODEL.{DEFAULT,LARGE,SMALL,TINY}`, the `DEFAULT.MODEL` bundle, and `ALL` are `@deprecated` and retired in 2.0 — use `PROVIDER.*.DEFAULT` for defaults and `MODEL.*` for named models.
 
@@ -885,7 +886,7 @@ await llm.operate(input, {
     gemini_flash: { thinkingConfig: { includeThoughts: true } },
   },
 });
-// gpt-6-sol, gpt-6-mini: reasoning { summary: "detailed", effort: "medium" }
+// gpt-6.2-sol, gpt-6-mini: reasoning { summary: "detailed", effort: "medium" }
 // gemini-3.8-flash: thinkingConfig { includeThoughts: true, thinkingLevel: "LOW" }
 ```
 
@@ -895,7 +896,7 @@ The exchange records the merged options each attempt sent (`LlmExchangeRequest.p
 import { resolveModelOptions } from "@jaypie/llm";
 
 resolveModelOptions({ model: LLM.MODEL.SOL, modelOptions });
-// → { keys: ["openai"], model: "gpt-6-sol", provider: "openai",
+// → { keys: ["openai"], model: "gpt-6.2-sol", provider: "openai",
 //     options: { reasoning: { summary: "detailed" } } }
 ```
 
@@ -1227,14 +1228,15 @@ erroring):
   gpt-5.4 through gpt-5, and gpt-6+ takes `max` for `highest` (else clamped).
 - **Anthropic** — only Claude 4.5+ / 5 models (`output_config.effort`); merges
   alongside a structured-output `format` config.
-- **Google** — `thinkingLevel` for Gemini 3.x and 4, `thinkingBudget` for
-  Gemini 2.5; other models get nothing. Gemini 4 rejects `MINIMAL`, so
-  `lowest` collapses onto `LOW` there.
+- **Google** — `thinkingLevel` for Gemini 3.x, 4, and Helium, `thinkingBudget`
+  for Gemini 2.5; other models get nothing. The `gemini-4-*` ids reject
+  `MINIMAL`, so `lowest` collapses onto `LOW` there; Helium accepts it.
 - **xAI** — only models whose name advertises reasoning (a `*-reasoning`
   suffix); a bare version name and `*-non-reasoning` are skipped.
-- **Meta** — every `muse-spark` id; merges with the auto `reasoning.summary`.
-  `max` is limited to the Standard-tier `muse-spark-1.3`, so `highest` on the
-  contributor id or an older release clamps to `xhigh` (logged at debug).
+- **Meta** — every `muse-spark` and `muse-wonder` id; merges with the auto
+  `reasoning.summary`. `max` is limited to the Standard-tier `muse-spark-1.3`
+  and Muse Wonder, so `highest` on the contributor id or an older release
+  clamps to `xhigh` (logged at debug).
   Muse Spark always reasons: `none` is rejected by the API and never emitted.
 - **OpenRouter** — always forwarded; OpenRouter maps to the routed model's
   nearest supported level.

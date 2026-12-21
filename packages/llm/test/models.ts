@@ -67,6 +67,12 @@ const MATRIX_EXCLUDE = new Set<string>([
   MODEL.FIREWORKS.GPT_OSS,
   MODEL.FIREWORKS.INKLING,
   MODEL.MYTHOS,
+  // Deprecated: Argon routes to Carbon for existing projects and refuses new
+  // ones (2026-12-15); the contributor tier left the Meta Model API
+  // 2026-12-16; Medium 3.5 is deprecated in favor of Large 4 (2026-10-31).
+  MODEL.GEMINI_ARGON,
+  MODEL.MISTRAL.MEDIUM,
+  MODEL.MUSE_SPARK_CONTRIBUTOR,
   MODEL.GPT,
   MODEL.GPT_MINI,
   MODEL.GPT_NANO,
@@ -108,11 +114,15 @@ const MATRIX_EXPECT: Record<
   [MODEL.FIREWORKS.DEEPSEEK_FLASH]: { pdf: "skip" },
   [MODEL.FIREWORKS.GLM]: { pdf: "skip", image: "skip" },
   [MODEL.FIREWORKS.GLM_FLASH]: { pdf: "skip" },
-  // KIMI advertises supports_image_input (Fireworks models API, 2026-08-02),
-  // so it does not skip the image cell.
+  // KIMI advertised supports_image_input as kimi-k3 (Fireworks models API,
+  // 2026-08-02), so it does not skip the image cell. kimi-k3p1-pro, named as
+  // of 2026-12-20, is unverified live.
   [MODEL.FIREWORKS.KIMI]: { pdf: "skip" },
-  // minimax-m3 advertises no image input (Fireworks models API, 2026-09-10).
+  // minimax-m3 advertised no image input (Fireworks models API, 2026-09-10);
+  // M4 and M3.1 Flash, named as of 2026-12-20, are unverified live and keep
+  // the skip until a run shows otherwise.
   [MODEL.FIREWORKS.MINIMAX]: { pdf: "skip", image: "skip" },
+  [MODEL.FIREWORKS.MINIMAX_FLASH]: { pdf: "skip", image: "skip" },
   // NEMOTRON returned to the catalog on 2026-08-02 after being retired
   // 2026-07-21 for nondeterministic structured output (clean JSON, prose, or an
   // empty array from the same request). The nondeterminism persists: 6 for 6 on
@@ -125,10 +135,10 @@ const MATRIX_EXPECT: Record<
   // a `structured` column that goes red across the Fireworks block still does.
   // It advertises no image input.
   [MODEL.FIREWORKS.NEMOTRON]: { pdf: "skip", image: "skip" },
-  // QWEN names qwen3p8-max as of 2026-09-10, the day Fireworks withdrew
-  // qwen3p7-plus from serverless. It advertises image input, so only pdf
-  // skips. The `structured` evidence from issue #438 (12 of 13 samples) was
-  // measured against qwen3p7-plus and does not carry over to the new model.
+  // QWEN named qwen3p8-max from 2026-09-10 and names qwen4-max as of
+  // 2026-12-20 (unverified live). Only pdf skips. The `structured` evidence
+  // from issue #438 (12 of 13 samples) was measured against qwen3p7-plus and
+  // does not carry over.
   [MODEL.FIREWORKS.QWEN]: { pdf: "skip" },
   // Ergo takes text only (model card, 2026-12-08): no image or document input.
   [MODEL.ERGO]: { image: "skip", pdf: "skip" },

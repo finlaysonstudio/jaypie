@@ -159,8 +159,9 @@ The `effort` option (`lowest | low | medium | high | highest`, exported as
 five-point relative scale (only the anchored `medium` borrows a provider word).
 Each adapter's `buildRequest` translates it to the provider's native knob via
 `src/util/effort.ts` (OpenAI/Grok/Meta `reasoning.effort`, Anthropic
-`output_config.effort`, Gemini 3/4 `thinkingLevel` (Gemini 4 rejects `MINIMAL`,
-so `lowest` collapses onto `LOW`), Gemini 2.5 `thinkingBudget`,
+`output_config.effort`, Gemini 3/4/Helium `thinkingLevel` (the `gemini-4-*`
+ids reject `MINIMAL`, so `lowest` collapses onto `LOW`; Helium accepts it),
+Gemini 2.5 `thinkingBudget`,
 OpenRouter `reasoning.effort`, Fireworks `reasoning_effort`), spreading the
 scale across the provider's range.
 It is threaded through `OperateRequest` by both loops and is gated per provider
@@ -192,8 +193,9 @@ depends on the specific model. OpenAI availability is version-gated: `xhigh`
 gpt-5 (its history is non-monotonic — present on 5/5.1, dropped at 5.2, back on
 the gpt-5.4 line, gone again at gpt-6); outside those windows the end clamps to
 `high`/`low`. gpt-6 adds `max` above `xhigh`, so `highest` reaches `max` there.
-Meta walks the full `minimal..xhigh` ladder on every Muse Spark id; `max` is
-limited to the Standard-tier `muse-spark-1.3`, so `highest` on the contributor
+Meta walks the full `minimal..xhigh` ladder on every Muse Spark and Muse
+Wonder id; `max` is limited to the Standard-tier `muse-spark-1.3` and Muse
+Wonder, so `highest` on the contributor
 id or an older release clamps to `xhigh` and logs at debug. Muse Spark always
 reasons: `none` is rejected by the API and never emitted.
 
@@ -205,7 +207,7 @@ so long generations do not silently truncate:
 
 - **Streamed transport** (`stream()`, and `operate()` on adapters with
   `executeStreamedRequest`): the model maximum — 128,000 for current Claude
-  models (64,000 for Haiku 4.5), 65,536 for Gemini 2.5/3.x/4, 131,072 for
+  models (64,000 for Haiku 4.5), 65,536 for Gemini 2.5/3.x/4/Helium, 131,072 for
   Ergo, 65,535 for Nova 2, 10,000 for Nova v1 (Bedrock limits confirmed live
   against Converse, 2026-12-09)
 - **Non-streaming** (a request built without `stream`): capped at
@@ -931,7 +933,7 @@ const response = await Llm.operate("Greet the world", {
 **Google notes (Gemini models):**
 
 - Format-only requests use native `responseMimeType: "application/json"` + `responseSchema` (OpenAPI 3.0) by default, or `responseJsonSchema` (standard JSON Schema) when `providerOptions.useJsonSchema: true`.
-- Format **and** tools combined: native `responseJsonSchema` + tools is supported on Gemini 3 and 4 and is enabled automatically when the model id matches `^gemini-[34]` (verified live on `gemini-4-argon` 2026-10-18). Gemini 2.5 (including thinking) and earlier fall back to the `structured_output` fake-tool emulation with a system-prompt nudge.
+- Format **and** tools combined: native `responseJsonSchema` + tools is supported on Gemini 3 and 4 and is enabled automatically when the model id matches `^gemini-([34]|helium)` (verified live on `gemini-4-argon` 2026-10-18; Helium is unverified live). Gemini 2.5 (including thinking) and earlier fall back to the `structured_output` fake-tool emulation with a system-prompt nudge.
 - A Gemini 3 model that 400s the combo is cached for the session and transparently retried via the fake-tool path. The error message must mention `responseJsonSchema`/`responseSchema`/`responseMime`/`function_call`/`tools` to trigger the fallback.
 - Compliance is enforced by the operate loop the same way Fireworks is: a `format` request that completes as prose is first parsed as JSON (fence-stripped), then re-asked on a corrective turn offering **only** the `structured_output` tool (`supportsStructuredOutputRetry`). That turn withholds the caller's tools and does not send the schema natively, so the demanded call is the sole way to answer.
 
@@ -1341,7 +1343,8 @@ HTTP errors shaped to drive `classifyError`):
   `function_call` / `function_call_output`, `text.format`, `prompt_cache_key`,
   `input_file` data URIs), so `MetaAdapter` extends `OpenAiAdapter` the way
   `XaiAdapter` does. Divergences: `user` is renamed `safety_identifier`
-  (Meta deprecates `user`); reasoning is gated on the `muse-spark` name rather
+  (Meta deprecates `user`); reasoning is gated on the `muse-spark` and
+  `muse-wonder` names rather
   than OpenAI's `gpt-5+` / o-series patterns; a 402 is a terminal billing
   failure. `tool_choice` accepts only `"auto"`, which the adapter never sends.
 - Anthropic — `AnthropicClient` (Messages API)
