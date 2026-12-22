@@ -188,18 +188,34 @@ export function toOpenAiEffort(
   return { papered: false, value: native };
 }
 
-// xAI Grok `reasoning_effort` — low | medium | high. No sub-low or top rung, so
-// `lowest` collapses onto `low` and `highest` onto `high`.
+// xAI Grok `reasoning_effort` — low | medium | high | xhigh. No sub-low rung,
+// so `lowest` collapses onto `low`. `xhigh` exists from grok-4.6 onward
+// (docs.x.ai reasoning guide, verified 2026-12-21), so `highest` reaches it
+// there and is model-dependent papering onto `high` on older Grok.
 const XAI_EFFORT: Record<LlmEffort, LlmEffortMapping> = {
   [EFFORT.LOWEST]: { known: true, papered: true, value: "low" },
   [EFFORT.LOW]: { papered: false, value: "low" },
   [EFFORT.MEDIUM]: { papered: false, value: "medium" },
   [EFFORT.HIGH]: { papered: false, value: "high" },
-  [EFFORT.HIGHEST]: { known: true, papered: true, value: "high" },
+  [EFFORT.HIGHEST]: { papered: false, value: "xhigh" },
 };
 
-export function toXaiEffort(effort: LlmEffort): LlmEffortMapping {
-  return XAI_EFFORT[effort];
+/** Parse `grok-<major>.<minor>`; bare `grok-4` reads as 4.0. */
+export function grokVersion(model: string): GptVersion | null {
+  const match = model.match(/^grok-(\d+)(?:\.(\d+))?/);
+  if (!match) return null;
+  return { major: Number(match[1]), minor: match[2] ? Number(match[2]) : 0 };
+}
+
+export function toXaiEffort(
+  effort: LlmEffort,
+  { model }: { model: string },
+): LlmEffortMapping {
+  const mapping = XAI_EFFORT[effort];
+  if (mapping.value === "xhigh" && !atLeast(grokVersion(model), 4, 6)) {
+    return { papered: true, value: "high" };
+  }
+  return mapping;
 }
 
 // Anthropic `output_config.effort` — low | medium | high | xhigh | max. No
@@ -216,24 +232,32 @@ export function toAnthropicEffort(effort: LlmEffort): LlmEffortMapping {
   return ANTHROPIC_EFFORT[effort];
 }
 
-// Gemini 3.x `thinkingConfig.thinkingLevel` — MINIMAL | LOW | MEDIUM | HIGH. No
-// top rung above HIGH, so `highest` collapses onto HIGH.
+// Gemini 3.x and 4 `thinkingConfig.thinkingLevel` — MINIMAL | LOW | MEDIUM |
+// HIGH | XHIGH. XHIGH exists only on gemini-4-neon, gemini-4-hydrogen, and
+// gemini-helium (Gemini thinking docs, verified 2026-12-21); elsewhere
+// `highest` is model-dependent papering onto HIGH.
 const GEMINI_THINKING_LEVEL: Record<LlmEffort, LlmEffortMapping> = {
   [EFFORT.LOWEST]: { papered: false, value: "MINIMAL" },
   [EFFORT.LOW]: { papered: false, value: "LOW" },
   [EFFORT.MEDIUM]: { papered: false, value: "MEDIUM" },
   [EFFORT.HIGH]: { papered: false, value: "HIGH" },
-  [EFFORT.HIGHEST]: { known: true, papered: true, value: "HIGH" },
+  [EFFORT.HIGHEST]: { papered: false, value: "XHIGH" },
 };
 
 export function toGeminiThinkingLevel(
   effort: LlmEffort,
-  { minimal = true }: { minimal?: boolean } = {},
+  {
+    minimal = true,
+    xhigh = false,
+  }: { minimal?: boolean; xhigh?: boolean } = {},
 ): LlmEffortMapping {
   // Gemini 4 rejects MINIMAL with a 400 (verified 2026-10-18 on
   // gemini-4-argon), so `lowest` collapses onto LOW there.
   if (!minimal && effort === EFFORT.LOWEST) {
     return { known: true, papered: true, value: "LOW" };
+  }
+  if (!xhigh && effort === EFFORT.HIGHEST) {
+    return { papered: true, value: "HIGH" };
   }
   return GEMINI_THINKING_LEVEL[effort];
 }
@@ -270,15 +294,16 @@ export function toFireworksEffort(effort: LlmEffort): LlmEffortMapping {
   return FIREWORKS_EFFORT[effort];
 }
 
-// OpenRouter `reasoning.effort` — accepts the full minimal..xhigh ladder and
-// maps to the routed provider's nearest supported level itself, so nothing is
-// papered here.
+// OpenRouter `reasoning.effort` — accepts minimal | low | medium | high |
+// xhigh | max (plus `none`) and maps to the routed provider's nearest supported
+// level itself, so nothing is papered here. `highest` sends `max`, the top of
+// OpenRouter's ladder (verified 2026-12-21).
 const OPENROUTER_EFFORT: Record<LlmEffort, string> = {
   [EFFORT.LOWEST]: "minimal",
   [EFFORT.LOW]: "low",
   [EFFORT.MEDIUM]: "medium",
   [EFFORT.HIGH]: "high",
-  [EFFORT.HIGHEST]: "xhigh",
+  [EFFORT.HIGHEST]: "max",
 };
 
 export function toOpenRouterEffort(effort: LlmEffort): LlmEffortMapping {

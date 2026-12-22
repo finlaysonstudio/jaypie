@@ -184,8 +184,9 @@ drift.
 
 Each mapper returns `{ value, papered, known? }`. `papered` is `true` when the
 neutral level had no distinct native rung and was collapsed or clamped onto a
-neighbor (e.g. `highest` → Grok `high`, or `highest` → OpenAI `high` on a model
-that predates `xhigh`). `known` marks papering that follows from the provider's
+neighbor (e.g. `lowest` → Grok `low`, or `highest` → OpenAI `high` on a model
+that predates `xhigh`). The rule: `highest` always reaches the model's own top
+rung. `known` marks papering that follows from the provider's
 scale alone, which is always the outcome for that provider and is therefore
 never logged. `logPaperedEffort` logs the rest at debug, where the substitution
 depends on the specific model. OpenAI availability is version-gated: `xhigh`
@@ -193,6 +194,10 @@ depends on the specific model. OpenAI availability is version-gated: `xhigh`
 gpt-5 (its history is non-monotonic — present on 5/5.1, dropped at 5.2, back on
 the gpt-5.4 line, gone again at gpt-6); outside those windows the end clamps to
 `high`/`low`. gpt-6 adds `max` above `xhigh`, so `highest` reaches `max` there.
+Gemini `highest` sends `XHIGH` on `gemini-4-neon`, `gemini-4-hydrogen`, and
+`gemini-helium` (`GEMINI_XHIGH_PATTERN`) and `HIGH` elsewhere, logged at debug.
+Grok accepts effort from grok-4.3 (or any `*-reasoning` id); `highest` sends
+`xhigh` from grok-4.6 and `high` before it. OpenRouter `highest` sends `max`.
 Meta walks the full `minimal..xhigh` ladder on every Muse Spark and Muse
 Wonder id; `max` is limited to the Standard-tier `muse-spark-1.3` and Muse
 Wonder, so `highest` on the contributor
