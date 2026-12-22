@@ -45,8 +45,8 @@ export const MODEL = {
   NOVA_PRO: "amazon.nova-pro-v1:0",
   // Anthropic
   FABLE: "claude-fable-5-2",
-  OPUS: "claude-opus-5-5",
-  SONNET: "claude-sonnet-5-5",
+  OPUS: "claude-opus-5-6",
+  SONNET: "claude-sonnet-5-6",
   HAIKU: "claude-haiku-5-5",
   MYTHOS: "claude-mythos-5-2",
   // Fireworks (serverless open models; ids provided by operator)
@@ -188,7 +188,7 @@ export const MODEL = {
     GLM: "z-ai/glm-5.3-flash",
     LUNA: "openai/gpt-6-luna",
     MIMO: "xiaomi/mimo-v2.6-flash-mopd",
-    SONNET: "anthropic/claude-sonnet-5.5",
+    SONNET: "anthropic/claude-sonnet-5.6",
   },
 };
 
@@ -396,6 +396,12 @@ export const COST: Record<string, LlmModelCost> = {
     input: 4.0,
     output: 20.0,
   },
+  "claude-opus-5-6": {
+    cachedInputRead: 0.2,
+    cachedInputWrite: { "1h": 8.0, "5m": 5.0 },
+    input: 4.0,
+    output: 20.0,
+  },
   "claude-sonnet-4-20250514": {
     cachedInputRead: 0.3,
     cachedInputWrite: { "1h": 6.0, "5m": 3.75 },
@@ -424,7 +430,13 @@ export const COST: Record<string, LlmModelCost> = {
     output: 10.0,
   },
   "claude-sonnet-5-5": {
-    cachedInputRead: 0.2,
+    cachedInputRead: 0.1,
+    cachedInputWrite: { "1h": 4.0, "5m": 2.5 },
+    input: 2.0,
+    output: 10.0,
+  },
+  "claude-sonnet-5-6": {
+    cachedInputRead: 0.1,
     cachedInputWrite: { "1h": 4.0, "5m": 2.5 },
     input: 2.0,
     output: 10.0,

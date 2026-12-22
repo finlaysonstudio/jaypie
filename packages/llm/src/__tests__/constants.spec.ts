@@ -151,7 +151,7 @@ describe("Constants", () => {
       expect(MODEL.OPENROUTER).toBeObject();
       expect(MODEL.OPENROUTER.GLM).toBe("z-ai/glm-5.3-flash");
       expect(MODEL.OPENROUTER.LUNA).toBe("openai/gpt-6-luna");
-      expect(MODEL.OPENROUTER.SONNET).toBe("anthropic/claude-sonnet-5.5");
+      expect(MODEL.OPENROUTER.SONNET).toBe("anthropic/claude-sonnet-5.6");
     });
 
     it("Exposes Amazon's Ergo and Nova models as first-class ids", () => {
