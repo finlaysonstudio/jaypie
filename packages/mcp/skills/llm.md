@@ -1297,7 +1297,7 @@ await llm.operate(input, {
   model: "gemini-3-flash",
   fallback: [
     { provider: "openai", model: "gpt-6.1-sol" },
-    { provider: "anthropic", model: "claude-opus-5-5", effort: "highest" },
+    { provider: "anthropic", model: "claude-opus-5-6", effort: "highest" },
   ],
   effort: { gemini: "low", "gpt-6.1-sol": "medium", default: "high" },
 });
@@ -1320,7 +1320,7 @@ resolveEffort({ model: "gemini-3-flash", effort: "low" });
 // → { level: "low", model: "gemini-3-flash", provider: "google", papered: false,
 //     native: { thinkingConfig: { thinkingLevel: "LOW" } } }
 
-resolveEffort({ model: "claude-opus-5-5", effort: { anthropic: "high" } });
+resolveEffort({ model: "claude-opus-5-6", effort: { anthropic: "high" } });
 // → { level: "high", ..., native: { output_config: { effort: "high" } } }
 ```
 
