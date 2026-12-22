@@ -1,6 +1,10 @@
 import { type LlmEffort, PROVIDER } from "../../constants.js";
 import { BadRequestError } from "../../providers/openai/client.js";
-import { type LlmEffortMapping, toXaiEffort } from "../../util/effort.js";
+import {
+  grokVersion,
+  type LlmEffortMapping,
+  toXaiEffort,
+} from "../../util/effort.js";
 import { ClassifiedError, ErrorCategory } from "../types.js";
 import { OpenAiAdapter } from "./OpenAiAdapter.js";
 
@@ -25,6 +29,20 @@ function isTransientIngestError(error: unknown): boolean {
   );
 }
 
+// First bare Grok release that accepts `reasoning_effort`.
+const GROK_EFFORT_FLOOR = { major: 4, minor: 3 } as const;
+
+function atLeastGrok(
+  model: string,
+  { major, minor }: { major: number; minor: number },
+): boolean {
+  const version = grokVersion(model);
+  if (!version) return false;
+  return (
+    version.major > major || (version.major === major && version.minor >= minor)
+  );
+}
+
 /**
  * XaiAdapter extends OpenAiAdapter since xAI (Grok) uses an OpenAI-compatible API.
  * Name, default model, and transient-ingest-error detection are overridden;
@@ -38,17 +56,21 @@ export class XaiAdapter extends OpenAiAdapter {
 
   /**
    * Grok gates reasoning effort by model, not by the OpenAI `gpt-*`/`o*`
-   * patterns. Only explicit `*-reasoning` models accept `reasoning_effort`;
-   * bare grok-4 reasons implicitly and rejects it, so we stay conservative and
-   * only opt in models whose name advertises reasoning.
+   * patterns. Bare grok-4 reasons implicitly and rejects `reasoning_effort`;
+   * explicit `*-reasoning` models and grok-4.3 onward accept it (grok-4.7
+   * takes low | medium | high | xhigh, docs.x.ai verified 2026-12-21).
    */
   protected supportsReasoningEffort(model: string): boolean {
     if (/non-reasoning/.test(model)) return false;
-    return /reasoning/.test(model);
+    if (/reasoning/.test(model)) return true;
+    return atLeastGrok(model, GROK_EFFORT_FLOOR);
   }
 
-  protected mapReasoningEffort(effort: LlmEffort): LlmEffortMapping {
-    return toXaiEffort(effort);
+  protected mapReasoningEffort(
+    effort: LlmEffort,
+    model: string,
+  ): LlmEffortMapping {
+    return toXaiEffort(effort, { model });
   }
 
   classifyError(error: unknown): ClassifiedError {

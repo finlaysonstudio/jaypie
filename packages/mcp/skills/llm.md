@@ -1206,13 +1206,16 @@ collapse where a provider has fewer rungs):
 | `low`     | low                       | low                              | LOW                        | 4096                        | low                     | low                     | low                           | low                          | high                       |
 | `medium`  | medium                    | medium                           | MEDIUM                     | 8192                        | medium                  | medium                  | medium                        | medium                       | high                       |
 | `high`    | high                      | high                             | HIGH                       | 16384                       | high                    | high                    | high                          | high                         | high                       |
-| `highest` | xhigh                     | max                              | HIGH                       | 24576                       | high                    | max                     | xhigh                         | high                         | high                       |
+| `highest` | max (gpt-6+)              | max                              | XHIGH (Neon/Hydrogen/Helium) | 24576                     | xhigh (grok-4.6+)       | max                     | max                           | high                         | high                       |
+
+`highest` always reaches the model's own top rung. Where a model's ladder
+ends lower (Gemini 4 Carbon and 3.x at `HIGH`, Grok before 4.6 at `high`),
+`highest` clamps there and logs at `log.debug`.
 
 When a neutral level has no distinct native rung and collapses onto a neighbor
 it is "papered over." Papering that follows from the provider's native scale
-alone (Grok, Fireworks, and Gemini 3.x `highest`; Mistral's none/high binary;
-Anthropic `lowest`) is the only possible outcome for that provider and is not
-logged. Papering that depends on the specific model, such as OpenAI clamping
+alone (Fireworks `highest`; Grok and Anthropic `lowest`; Mistral's none/high
+binary) is the only possible outcome for that provider and is not logged. Papering that depends on the specific model, such as OpenAI clamping
 `highest` on a model predating `xhigh`, logs at `log.debug`. OpenAI's extremes
 are also version-gated: `xhigh` (`highest`) applies
 only to gpt-5.2+ and `minimal` (`lowest`) only to gpt-5.4 through gpt-5 (its
@@ -1231,15 +1234,16 @@ erroring):
 - **Google** — `thinkingLevel` for Gemini 3.x, 4, and Helium, `thinkingBudget`
   for Gemini 2.5; other models get nothing. The `gemini-4-*` ids reject
   `MINIMAL`, so `lowest` collapses onto `LOW` there; Helium accepts it.
-- **xAI** — only models whose name advertises reasoning (a `*-reasoning`
-  suffix); a bare version name and `*-non-reasoning` are skipped.
+  `highest` sends `XHIGH` on Neon, Hydrogen, and Helium, `HIGH` elsewhere.
+- **xAI** — grok-4.3 onward and any `*-reasoning` id; bare grok-4 and
+  `*-non-reasoning` are skipped. `highest` sends `xhigh` from grok-4.6.
 - **Meta** — every `muse-spark` and `muse-wonder` id; merges with the auto
   `reasoning.summary`. `max` is limited to the Standard-tier `muse-spark-1.3`
   and Muse Wonder, so `highest` on the contributor id or an older release
   clamps to `xhigh` (logged at debug).
   Muse Spark always reasons: `none` is rejected by the API and never emitted.
-- **OpenRouter** — always forwarded; OpenRouter maps to the routed model's
-  nearest supported level.
+- **OpenRouter** — always forwarded; `highest` sends `max` and OpenRouter maps
+  to the routed model's nearest supported level.
 - **Fireworks** — always forwarded (`reasoning_effort`); the API accepts it on
   every model and no-ops where unsupported. Structured output combined with
   tools uses a tool emulation (the API rejects the pair); the operate loop

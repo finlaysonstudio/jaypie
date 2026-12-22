@@ -81,6 +81,10 @@ const GEMINI_3_PATTERN = /^gemini-([34]|helium)/;
 // Gemini 4 takes the same `thinkingLevel` enum as 3.x but rejects MINIMAL.
 const GEMINI_4_PATTERN = /^gemini-4/;
 
+// Models whose thinkingLevel ladder reaches XHIGH (Gemini thinking docs,
+// verified 2026-12-21). gemini-4-carbon and Gemini 3.x top out at HIGH.
+const GEMINI_XHIGH_PATTERN = /^gemini-(4-(neon|hydrogen)|helium)/;
+
 // Reasoning-effort control differs by generation: Gemini 3.x takes the
 // `thinkingLevel` enum, Gemini 2.5 takes an integer `thinkingBudget`. Sending
 // the wrong one errors, and models outside these families have no thinking
@@ -157,6 +161,7 @@ export class GoogleAdapter extends BaseProviderAdapter {
     if (GEMINI_3_PATTERN.test(model)) {
       const mapping = toGeminiThinkingLevel(effort, {
         minimal: !GEMINI_4_PATTERN.test(model),
+        xhigh: GEMINI_XHIGH_PATTERN.test(model),
       });
       return {
         mapping,

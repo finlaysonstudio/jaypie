@@ -125,18 +125,32 @@ describe("effort mapping util", () => {
     });
   });
 
-  it("xAI collapses ends onto low..high", () => {
-    expect(toXaiEffort(EFFORT.LOWEST)).toEqual({
+  it("xAI collapses lowest onto low and reaches xhigh from grok-4.6", () => {
+    expect(toXaiEffort(EFFORT.LOWEST, { model: "grok-4.7" })).toEqual({
       known: true,
       papered: true,
       value: "low",
     });
-    expect(toXaiEffort(EFFORT.MEDIUM).value).toBe("medium");
-    expect(toXaiEffort(EFFORT.HIGHEST)).toEqual({
-      known: true,
+    expect(toXaiEffort(EFFORT.MEDIUM, { model: "grok-4.7" }).value).toBe(
+      "medium",
+    );
+    expect(toXaiEffort(EFFORT.HIGHEST, { model: "grok-4.7" })).toEqual({
+      papered: false,
+      value: "xhigh",
+    });
+    expect(toXaiEffort(EFFORT.HIGHEST, { model: "grok-4.6" }).value).toBe(
+      "xhigh",
+    );
+  });
+
+  it("xAI papers highest onto high before grok-4.6", () => {
+    expect(toXaiEffort(EFFORT.HIGHEST, { model: "grok-4.5" })).toEqual({
       papered: true,
       value: "high",
     });
+    expect(
+      toXaiEffort(EFFORT.HIGHEST, { model: "grok-4-1-fast-reasoning" }).value,
+    ).toBe("high");
   });
 
   it("Meta reaches max on Muse Wonder", () => {
@@ -199,10 +213,19 @@ describe("effort mapping util", () => {
     expect(toGeminiThinkingLevel(EFFORT.LOWEST).value).toBe("MINIMAL");
     expect(toGeminiThinkingLevel(EFFORT.MEDIUM).value).toBe("MEDIUM");
     expect(toGeminiThinkingLevel(EFFORT.HIGHEST)).toEqual({
-      known: true,
       papered: true,
       value: "HIGH",
     });
+  });
+
+  it("Gemini thinkingLevel reaches XHIGH where the model has it", () => {
+    expect(toGeminiThinkingLevel(EFFORT.HIGHEST, { xhigh: true })).toEqual({
+      papered: false,
+      value: "XHIGH",
+    });
+    expect(toGeminiThinkingLevel(EFFORT.HIGH, { xhigh: true }).value).toBe(
+      "HIGH",
+    );
   });
 
   it("Gemini 4 thinkingLevel collapses lowest onto LOW", () => {
@@ -284,12 +307,12 @@ describe("effort mapping util", () => {
     });
   });
 
-  it("OpenRouter spans minimal..xhigh without papering", () => {
+  it("OpenRouter spans minimal..max without papering", () => {
     expect(toOpenRouterEffort(EFFORT.LOWEST)).toEqual({
       papered: false,
       value: "minimal",
     });
-    expect(toOpenRouterEffort(EFFORT.HIGHEST).value).toBe("xhigh");
+    expect(toOpenRouterEffort(EFFORT.HIGHEST).value).toBe("max");
   });
 });
 
@@ -369,7 +392,7 @@ describe("papered effort logging", () => {
     const debug = vi.spyOn(log, "debug").mockImplementation(() => {});
     const trace = vi.spyOn(log, "trace").mockImplementation(() => {});
     xaiAdapter.buildRequest(
-      requestFor("grok-4-1-fast-reasoning", { effort: EFFORT.HIGHEST }),
+      requestFor("grok-4-1-fast-reasoning", { effort: EFFORT.LOWEST }),
     );
     expect(debug).not.toHaveBeenCalled();
     expect(trace).not.toHaveBeenCalled();
@@ -397,6 +420,20 @@ describe("XaiAdapter effort", () => {
   it("omits effort for non-reasoning grok models", () => {
     const result = xaiAdapter.buildRequest(
       requestFor("grok-4-1-fast-non-reasoning", { effort: EFFORT.HIGH }),
+    ) as Record<string, unknown>;
+    expect(result.reasoning).toBeUndefined();
+  });
+
+  it("sets reasoning.effort xhigh on grok-4.7 at highest", () => {
+    const result = xaiAdapter.buildRequest(
+      requestFor("grok-4.7", { effort: EFFORT.HIGHEST }),
+    ) as Record<string, unknown>;
+    expect((result.reasoning as Record<string, unknown>).effort).toBe("xhigh");
+  });
+
+  it("omits effort for bare grok-4 before 4.3", () => {
+    const result = xaiAdapter.buildRequest(
+      requestFor("grok-4", { effort: EFFORT.HIGH }),
     ) as Record<string, unknown>;
     expect(result.reasoning).toBeUndefined();
   });
@@ -504,6 +541,26 @@ describe("GoogleAdapter effort", () => {
     });
   });
 
+  it("sets thinkingLevel XHIGH at highest on Neon, Hydrogen, and Helium", () => {
+    for (const model of [
+      "gemini-4-neon",
+      "gemini-4-hydrogen",
+      "gemini-helium",
+    ]) {
+      const result = googleAdapter.buildRequest(
+        requestFor(model, { effort: EFFORT.HIGHEST }),
+      );
+      expect(result.config?.thinkingConfig).toEqual({ thinkingLevel: "XHIGH" });
+    }
+  });
+
+  it("keeps thinkingLevel HIGH at highest on Gemini 4 Carbon", () => {
+    const result = googleAdapter.buildRequest(
+      requestFor("gemini-4-carbon", { effort: EFFORT.HIGHEST }),
+    );
+    expect(result.config?.thinkingConfig).toEqual({ thinkingLevel: "HIGH" });
+  });
+
   it("sets thinkingBudget for Gemini 2.5", () => {
     const result = googleAdapter.buildRequest(
       requestFor("gemini-2.5-flash", { effort: EFFORT.MEDIUM }),
@@ -524,7 +581,7 @@ describe("OpenRouterAdapter effort", () => {
     const result = openRouterAdapter.buildRequest(
       requestFor("anthropic/claude-sonnet-4-6", { effort: EFFORT.HIGHEST }),
     ) as Record<string, any>;
-    expect(result.reasoning).toEqual({ effort: "xhigh" });
+    expect(result.reasoning).toEqual({ effort: "max" });
   });
 
   it("omits reasoning when effort is absent", () => {
