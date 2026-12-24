@@ -438,6 +438,16 @@ export class OpenAiAdapter extends BaseProviderAdapter {
   }
 
   /**
+   * Last step before a request is sent, for providers whose rules differ from
+   * OpenAI's. Returns a copy; the loop keeps building on the original.
+   */
+  protected toWireRequest(
+    request: Record<string, unknown>,
+  ): Record<string, unknown> {
+    return request;
+  }
+
+  /**
    * Send a request over the given transport. A rejected `temperature` is
    * remembered and the request retried without it, on either transport.
    */
@@ -451,7 +461,7 @@ export class OpenAiAdapter extends BaseProviderAdapter {
     signal?: AbortSignal;
   }): Promise<unknown> {
     try {
-      return await send(openaiRequest);
+      return await send(this.toWireRequest(openaiRequest));
     } catch (error) {
       if (signal?.aborted) return undefined;
 
@@ -463,7 +473,7 @@ export class OpenAiAdapter extends BaseProviderAdapter {
         this.rememberModelRejectsTemperature(openaiRequest.model as string);
         const retryRequest = { ...openaiRequest };
         delete retryRequest.temperature;
-        return await send(retryRequest);
+        return await send(this.toWireRequest(retryRequest));
       }
 
       throw error;
@@ -478,7 +488,7 @@ export class OpenAiAdapter extends BaseProviderAdapter {
     const openai = client as OpenAIClient;
     const baseRequest = request as Record<string, unknown>;
     const streamRequest = {
-      ...baseRequest,
+      ...this.toWireRequest(baseRequest),
       stream: true as const,
     };
 

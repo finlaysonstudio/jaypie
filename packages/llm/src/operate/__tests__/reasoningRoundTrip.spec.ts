@@ -637,6 +637,25 @@ describe("Reasoning round trip", () => {
     call.mockImplementation(async ({ id }: { id: string }) => ({ found: id }));
   });
 
+  it.each(["operate", "stream"] as LoopName[])(
+    "Sends each result directly after its call on Meta (%s)",
+    async (loop) => {
+      const { sent } = await run({
+        loop,
+        provider: openAiProvider(() => new MetaAdapter()),
+      });
+      const ids = (sent[2].input as Item[])
+        .filter(({ call_id }) => call_id)
+        .map(({ call_id, type }) => `${type} ${call_id}`);
+      expect(ids).toEqual(
+        ["c1", "c2", "c3"].flatMap((id) => [
+          `function_call ${id}`,
+          `function_call_output ${id}`,
+        ]),
+      );
+    },
+  );
+
   describe.each(PROVIDERS)("%s", (_name, provider) => {
     const assistantItems = (body: Item) =>
       provider.conversation(body).filter(provider.isAssistant);
