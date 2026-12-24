@@ -191,7 +191,7 @@ async function processOrder(orderId) {
 
 Every logged value is scrubbed before serialization to prevent credential leaks. Three layers apply, in order:
 
-1. **Name denylist.** Field names match case-insensitively, ignoring `_`/`-`/spaces. Credential-shaped names (`password`, `apiKey`, `authorization`, `clientSecret`, …) render as `sk_<last4>` or `md5_<last4>`; bank identifiers (`accountNumber`, `routingNumber`, `iban`, `ssn`, `taxId`) render as `…<last4>`; card numbers (`cardNumber`, `pan`, …) render as `<bin>…<last4>`; `cvv`/`pin`/`otp`/`securityCode` render fully as `redacted`. Values too short for a partial reveal render fully as `redacted`.
+1. **Name denylist.** Field names match case-insensitively, ignoring `_`/`-`/spaces. Credential-shaped names (`password`, `apiKey`, `authorization`, `clientSecret`, `cookie`, `x-amz-security-token`, …) render as `sk_<last4>` or `md5_<last4>`; bank identifiers (`accountNumber`, `routingNumber`, `iban`, `ssn`, `taxId`) render as `…<last4>`; card numbers (`cardNumber`, `pan`, …) render as `<bin>…<last4>`; `cvv`/`pin`/`otp`/`securityCode` render fully as `redacted`. Values too short for a partial reveal render fully as `redacted`.
 2. **Value heuristics.** Strings matching known credential shapes (`sk-…`, `AKIA…`, `ghp_…`, `xox?-…`, `whsec_…`, JWTs) redact regardless of field name. Ambiguous names (`key`, `token`, `auth`, `credential`) redact only when the value looks like a secret (16-512 characters, no whitespace, not a path, not a UUID).
 3. **`secret()` brand.** Wrap a value with `secret()` to force redaction wherever it is logged, independent of name or shape:
 

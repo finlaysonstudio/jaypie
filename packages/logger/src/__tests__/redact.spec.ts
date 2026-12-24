@@ -64,6 +64,31 @@ describe("Redaction", () => {
       expect(result.event.headers.authorization).toBe("sk_3456");
     });
 
+    it("redacts credentials carried by a Lambda HTTP event (#651)", () => {
+      const session = "sid=MOCK_SESSION_VALUE";
+      const token = "MOCK_SESSION_TOKEN_IQoJb3JpZ2luEXAMPLE";
+      const event = {
+        cookies: [session],
+        headers: {
+          cookie: session,
+          host: "localhost",
+          "X-Amz-Security-Token": token,
+        },
+        multiValueHeaders: { "Set-Cookie": [session] },
+      };
+      const result = sanitizeAuth({ event }) as any;
+      expect(result.event.cookies).toBe("redacted");
+      expect(result.event.headers.cookie).toBe(md5Last4(session));
+      expect(result.event.headers["X-Amz-Security-Token"]).toBe(
+        md5Last4(token),
+      );
+      expect(result.event.multiValueHeaders["Set-Cookie"]).toBe("redacted");
+      expect(result.event.headers.host).toBe("localhost");
+      // The handler still receives the original event
+      expect(event.cookies).toEqual([session]);
+      expect(event.headers["X-Amz-Security-Token"]).toBe(token);
+    });
+
     it("redacts inside arrays", () => {
       const value = {
         accounts: [{ accountNumber: "000123456789" }],

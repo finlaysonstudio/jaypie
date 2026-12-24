@@ -102,8 +102,8 @@ app.post(
 ```
 
 - `sensitiveHeaders` is **additive**. `EXPRESS.HEADER.SENSITIVE`
-  (`authorization`, `cookie`, `set-cookie`) is always redacted; these names are
-  redacted as well. Matching is case-insensitive.
+  (`authorization`, `cookie`, `set-cookie`, `x-amz-security-token`) is always
+  redacted; these names are redacted as well. Matching is case-insensitive.
 - `logBody: false` omits the body entirely, for a route whose payload is
   third-party data the log should not carry.
 
@@ -247,7 +247,7 @@ app.use(cors({ origin: ["https://a.com", "https://b.com"] }));
 ```typescript
 import { EXPRESS } from "@jaypie/express";
 
-EXPRESS.HEADER.SENSITIVE  // ["authorization", "cookie", "set-cookie"]
+EXPRESS.HEADER.SENSITIVE  // ["authorization", "cookie", "set-cookie", "x-amz-security-token"]
 EXPRESS.PATH.ANY          // RegExp matching every path in Express 4 and 5
 EXPRESS.PATH.ID           // "/:id"
 EXPRESS.PATH.ROOT         // RegExp matching the root path

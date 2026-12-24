@@ -56,6 +56,7 @@ describe("Issue 515: expressHandler sensitive headers and body scrubbing", () =>
         "authorization",
         "cookie",
         "set-cookie",
+        "x-amz-security-token",
       ]);
     });
   });
