@@ -103,6 +103,7 @@ describe("Issue #564: WAF logging redacted headers", () => {
         "authorization",
         "cookie",
         "x-amz-content-sha256",
+        "x-amz-security-token",
         "x-api-key",
       ]);
     });
@@ -132,6 +133,11 @@ describe("Issue #564: WAF logging redacted headers", () => {
       it("redacts the body hash origin access control requires", () => {
         const template = synthDistribution(true);
         expect(redactedHeaderNames(template)).toContain("x-amz-content-sha256");
+      });
+
+      it("redacts the session token signed requests carry", () => {
+        const template = synthDistribution(true);
+        expect(redactedHeaderNames(template)).toContain("x-amz-security-token");
       });
 
       it("merges a custom redactedHeaders list with the defaults", () => {
@@ -182,6 +188,11 @@ describe("Issue #564: WAF logging redacted headers", () => {
     });
 
     describe("JaypieWebDeploymentBucket", () => {
+      it("redacts the session token signed requests carry", () => {
+        const template = synthWebDeploymentBucket(true);
+        expect(redactedHeaderNames(template)).toContain("x-amz-security-token");
+      });
+
       it("redacts the default headers with waf: true", () => {
         const template = synthWebDeploymentBucket(true);
         expect(redactedHeaderNames(template)).toEqual(

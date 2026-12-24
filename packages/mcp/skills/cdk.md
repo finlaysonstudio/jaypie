@@ -450,8 +450,8 @@ See **`skill("waf")`** for configuration: `rateLimit` (`perIp`, `exemptIps`), `r
 `redactedFields`, `redactedHeaders`, the `allow` path-scoped relaxation prop,
 and the rule-name ↔ label casing trap.
 
-WAF logs always redact `authorization`, `cookie`, `x-amz-content-sha256`, and
-`x-api-key`. A `redactedHeaders` list merges with that default rather than
+WAF logs always redact `authorization`, `cookie`, `x-amz-content-sha256`,
+`x-amz-security-token`, and `x-api-key`. A `redactedHeaders` list merges with that default rather than
 replacing it, so adding a header can only ever redact more.
 
 ## Origin Access Control

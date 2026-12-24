@@ -317,7 +317,7 @@ On `JaypieWebDeploymentBucket`, the bucket becomes private (`BLOCK_ALL`, `enforc
 
 #### WAF (Web Application Firewall)
 
-`JaypieDistribution` attaches a WAFv2 WebACL when `waf` is set. WAF logs always redact `authorization`, `cookie`, `x-amz-content-sha256`, and `x-api-key`; `redactedHeaders` merges with that list rather than replacing it, and `redactedFields` passes query string, URI path, and JSON body matchers through. WAF is off by default; `waf: true` enables AWSManagedRulesCommonRuleSet, AWSManagedRulesKnownBadInputsRuleSet, IP rate limiting (2000/5min), and WAF logging to S3 with Datadog forwarding. `JaypieWebDeploymentBucket` follows the same default.
+`JaypieDistribution` attaches a WAFv2 WebACL when `waf` is set. WAF logs always redact `authorization`, `cookie`, `x-amz-content-sha256`, `x-amz-security-token`, and `x-api-key`; `redactedHeaders` merges with that list rather than replacing it, and `redactedFields` passes query string, URI path, and JSON body matchers through. WAF is off by default; `waf: true` enables AWSManagedRulesCommonRuleSet, AWSManagedRulesKnownBadInputsRuleSet, IP rate limiting (2000/5min), and WAF logging to S3 with Datadog forwarding. `JaypieWebDeploymentBucket` follows the same default.
 
 ```typescript
 // Default: no WAF
