@@ -335,6 +335,7 @@ const done = await Llm.operate(undefined, {
 
 - Results must cover the pending calls exactly — report a failure as `{ xid, error: "..." }` rather than omitting it; anything else is `BadRequestError`
 - The model defaults to the served model from the envelope and the fallback chain is skipped (call ids and history are provider-bound); resuming on a different provider is `BadRequestError`
+- `pending.history` includes the parked turn's reasoning (Anthropic thinking, Gemini signatures, OpenAI reasoning items), replayed when the same provider and model resume. Another model resumes without it. Store and return the payload unmodified
 - Turn budget carries across the suspension (the wait consumes zero turns); pass a larger `turns` on resume to extend it
 - Usage and `historyDelta` on the final settlement span the whole exchange — treat a later settlement of the same exchange as a replacement, not an addition
 - `timing.duration` accumulates active loop time only; the parked wait is not counted

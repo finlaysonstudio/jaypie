@@ -39,6 +39,14 @@ import {
 } from "../types.js";
 import { isTransientNetworkError } from "../retry/isTransientNetworkError.js";
 import { classifyProviderError } from "../../util/classifyProviderError.js";
+import { accumulateChatTurn } from "../../providers/chatCompletionsTurn.js";
+import {
+  appendInstructions,
+  findLastAssistant,
+  groupHistory,
+  type HistoryGroup,
+  settleStreamedTurn,
+} from "../toolTurn.js";
 import { OpenRouterClient } from "../../providers/openrouter/client.js";
 import { BaseProviderAdapter } from "./ProviderAdapter.interface.js";
 import {
@@ -55,6 +63,8 @@ import {
 interface OpenRouterMessage {
   role: "system" | "user" | "assistant" | "tool";
   content?: string | OpenRouterContentPart[] | null;
+  reasoning?: string;
+  reasoning_details?: JsonObject[];
   toolCalls?: OpenRouterToolCall[];
   toolCallId?: string;
 }
@@ -75,6 +85,8 @@ interface OpenRouterResponseMessage {
   toolCalls?: OpenRouterToolCall[];
   refusal?: string | null;
   reasoning?: string | null;
+  reasoning_content?: string | null;
+  reasoning_details?: JsonObject[] | null;
 }
 
 interface OpenRouterChoice {
@@ -345,6 +357,12 @@ function messageToWire(message: OpenRouterMessage): Record<string, unknown> {
   if (message.content !== undefined) {
     wire.content = contentToWire(message.content);
   }
+  if (message.reasoning) {
+    wire.reasoning = message.reasoning;
+  }
+  if (message.reasoning_details) {
+    wire.reasoning_details = message.reasoning_details;
+  }
   if (message.toolCalls) {
     wire.tool_calls = message.toolCalls;
   }
@@ -352,6 +370,34 @@ function messageToWire(message: OpenRouterMessage): Record<string, unknown> {
     wire.tool_call_id = message.toolCallId;
   }
   return wire;
+}
+
+/**
+ * Whether content is the system prompt, as given or in the cached block form
+ * `buildRequest` writes and the loop carries into the next turn.
+ */
+function isSystemPrompt(content: unknown, system: string): boolean {
+  return (
+    content === system ||
+    (Array.isArray(content) &&
+      content.length === 1 &&
+      content[0]?.text === system)
+  );
+}
+
+/**
+ * The reasoning to send back on a tool turn. `reasoning_details` carries
+ * signatures and encrypted blocks and must return unmodified; the plain
+ * string serves models that return nothing else.
+ */
+function replayedReasoning(
+  message: Partial<OpenRouterResponseMessage>,
+): Pick<OpenRouterMessage, "reasoning" | "reasoning_details"> {
+  if (message.reasoning_details?.length) {
+    return { reasoning_details: message.reasoning_details };
+  }
+  const reasoning = message.reasoning ?? message.reasoning_content;
+  return reasoning ? { reasoning } : {};
 }
 
 // OpenRouter error types based on HTTP status codes
@@ -448,7 +494,10 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
     // Convert messages to OpenRouter format (OpenAI-compatible)
     const cache = resolveCache(request.cache);
     const messages: OpenRouterMessage[] = this.convertMessagesToOpenRouter(
-      request.messages,
+      groupHistory(request.messages, {
+        model: request.model || this.defaultModel,
+        provider: this.name,
+      }),
       request.system,
       cache.enabled
         ? {
@@ -458,13 +507,7 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
         : undefined,
     );
 
-    // Append instructions to last message if provided
-    if (request.instructions && messages.length > 0) {
-      const lastMsg = messages[messages.length - 1];
-      if (lastMsg.content && typeof lastMsg.content === "string") {
-        lastMsg.content = lastMsg.content + "\n\n" + request.instructions;
-      }
-    }
+    appendInstructions(messages, request);
 
     const openRouterRequest: OpenRouterRequest = {
       model: request.model || this.defaultModel,
@@ -769,7 +812,12 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
     let usage: ChatCompletionsUsage | undefined;
     const model = openRouterRequest.model || this.defaultModel;
 
+    // Kept so a tool turn can be rebuilt whole, reasoning included
+    const events: JsonObject[] = [];
+    let calledTool = false;
+
     for await (const chunk of stream) {
+      events.push(chunk as JsonObject);
       // Handle different chunk types from OpenRouter (OpenAI-compatible format)
       interface StreamChunk {
         choices?: Array<{
@@ -800,6 +848,7 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
 
         // Handle tool calls
         if (delta?.tool_calls && delta.tool_calls.length > 0) {
+          calledTool = true;
           for (const toolCallDelta of delta.tool_calls) {
             if (toolCallDelta.id) {
               // New tool call starting
@@ -865,9 +914,20 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
       }
     }
 
+    const nativeTurn = calledTool
+      ? await settleStreamedTurn({
+          accumulate: async (replay) =>
+            this.responseToNativeTurn({
+              choices: [{ message: await accumulateChatTurn(replay) }],
+            }),
+          events,
+        })
+      : undefined;
+
     // Emit done chunk with final usage
     yield {
       type: LlmStreamChunkType.Done,
+      ...(nativeTurn ? { nativeTurn } : {}),
       usage: [chatCompletionsUsage(usage, { model, provider: this.name })],
     };
   }
@@ -956,12 +1016,15 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
     const openRouterRequest = request as OpenRouterRequest;
     const toolCallRaw = toolCall.raw as OpenRouterToolCall;
 
-    // Add assistant message with the tool call (SDK uses camelCase)
-    openRouterRequest.messages.push({
-      role: "assistant",
-      content: null,
-      toolCalls: [toolCallRaw],
-    });
+    // The loop appends the model's message ahead of its results
+    const turn = findLastAssistant(openRouterRequest.messages);
+    if (!turn?.toolCalls?.some(({ id }) => id === toolCall.callId)) {
+      openRouterRequest.messages.push({
+        role: "assistant",
+        content: null,
+        toolCalls: [toolCallRaw],
+      });
+    }
 
     // Add tool result message
     openRouterRequest.messages.push(this.formatToolResult(toolCall, result));
@@ -972,6 +1035,30 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
   //
   // History Management
   //
+
+  responseToNativeTurn(response: unknown): unknown[] {
+    const message = (response as OpenRouterResponse).choices[0]?.message;
+    if (!message) return [];
+    return [
+      {
+        role: "assistant",
+        content: message.content || null,
+        ...replayedReasoning(message),
+        toolCalls: message.toolCalls,
+      },
+    ];
+  }
+
+  dropReasoning(request: unknown): boolean {
+    let dropped = false;
+    for (const message of (request as OpenRouterRequest).messages) {
+      if (!message.reasoning && !message.reasoning_details) continue;
+      delete message.reasoning;
+      delete message.reasoning_details;
+      dropped = true;
+    }
+    return dropped;
+  }
 
   responseToHistoryItems(response: unknown): LlmHistory {
     const openRouterResponse = response as OpenRouterResponse;
@@ -1183,7 +1270,7 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
   }
 
   private convertMessagesToOpenRouter(
-    messages: LlmHistory,
+    groups: HistoryGroup[],
     system?: string,
     cacheControl?: { type: "ephemeral"; ttl?: "5m" | "1h" },
   ): OpenRouterMessage[] {
@@ -1201,14 +1288,45 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
       });
     }
 
-    for (const msg of messages) {
-      const message = msg as unknown as Record<string, unknown>;
+    for (const group of groups) {
+      // One tool turn: the model's own message, or a rebuilt one
+      if (group.kind === "calls") {
+        openRouterMessages.push(
+          ...((group.native as OpenRouterMessage[] | undefined) ?? [
+            {
+              role: "assistant" as const,
+              content: null,
+              toolCalls: group.calls.map((call) => ({
+                id: call.call_id as string,
+                type: "function" as const,
+                function: {
+                  name: call.name as string,
+                  arguments: call.arguments || "{}",
+                },
+              })),
+            },
+          ]),
+        );
+        continue;
+      }
+      if (group.kind === "outputs") {
+        for (const output of group.outputs) {
+          openRouterMessages.push({
+            role: "tool",
+            toolCallId: output.call_id as string,
+            content: output.output || "",
+          });
+        }
+        continue;
+      }
+
+      const { message } = group;
 
       // Handle different message types
       if (message.role === "system") {
         // The loop prepends the system prompt to history and also passes it
         // as `system`; send it once.
-        if (system && message.content === system) continue;
+        if (system && isSystemPrompt(message.content, system)) continue;
         openRouterMessages.push({
           role: "system",
           content: message.content as string,
@@ -1231,6 +1349,11 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
           assistantMsg.toolCalls = message.toolCalls as OpenRouterToolCall[];
         } else if (message.tool_calls) {
           assistantMsg.toolCalls = message.tool_calls as OpenRouterToolCall[];
+        }
+
+        // Reasoning belongs to the tool loop that produced it
+        if (assistantMsg.toolCalls) {
+          Object.assign(assistantMsg, replayedReasoning(message));
         }
 
         openRouterMessages.push(assistantMsg);
@@ -1257,29 +1380,6 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
             ),
           });
         }
-      } else if (message.type === LlmMessageType.FunctionCall) {
-        // Handle FunctionCall messages from StreamLoop (issue #165)
-        openRouterMessages.push({
-          role: "assistant",
-          content: null,
-          toolCalls: [
-            {
-              id: message.call_id as string,
-              type: "function" as const,
-              function: {
-                name: message.name as string,
-                arguments: (message.arguments as string) || "{}",
-              },
-            },
-          ],
-        });
-      } else if (message.type === LlmMessageType.FunctionCallOutput) {
-        // Handle FunctionCallOutput messages from StreamLoop (issue #165)
-        openRouterMessages.push({
-          role: "tool",
-          toolCallId: message.call_id as string,
-          content: (message.output as string) || "",
-        });
       }
     }
 

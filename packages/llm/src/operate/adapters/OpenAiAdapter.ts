@@ -69,6 +69,7 @@ import {
 } from "../types.js";
 import { isTransientNetworkError } from "../retry/isTransientNetworkError.js";
 import { classifyProviderError } from "../../util/classifyProviderError.js";
+import { groupHistory, settleStreamedTurn } from "../toolTurn.js";
 import {
   BaseProviderAdapter,
   type StreamedRequestOptions,
@@ -115,6 +116,21 @@ function incompleteReasonOf(
 ): string | undefined {
   if (response?.status !== LlmResponseStatus.Incomplete) return undefined;
   return response.incomplete_details?.reason || LlmResponseStatus.Incomplete;
+}
+
+/**
+ * Whether the model output that closes `items` includes its reasoning. Looks
+ * back only as far as the last user message or tool result.
+ */
+function endsWithReasoning(items: unknown[]): boolean {
+  for (const item of [...items].reverse()) {
+    const { role, type } = item as { role?: string; type?: string };
+    if (type === "reasoning") return true;
+    if (type !== LlmMessageType.FunctionCall && role !== "assistant") {
+      return false;
+    }
+  }
+  return false;
 }
 
 function isTemperatureDeprecationError(error: unknown): boolean {
@@ -211,7 +227,7 @@ export class OpenAiAdapter extends BaseProviderAdapter {
     const model = request.model || this.defaultModel;
     const openaiRequest: Record<string, unknown> = {
       model,
-      input: this.sanitizeInputItems(request.messages),
+      input: this.sanitizeInputItems(request.messages, { model }),
     };
 
     if (request.user) {
@@ -487,7 +503,12 @@ export class OpenAiAdapter extends BaseProviderAdapter {
 
     // Cast to async iterable - when stream: true, this is always a Stream<ResponseStreamEvent>
     const asyncStream = stream as AsyncIterable<Record<string, unknown>>;
+    // Kept so a tool turn can be rebuilt whole, reasoning items included
+    const events: Record<string, unknown>[] = [];
+    let calledTool = false;
+
     for await (const event of asyncStream) {
+      events.push(event);
       const eventType = event.type as string;
 
       if (eventType === "response.output_text.delta") {
@@ -528,6 +549,7 @@ export class OpenAiAdapter extends BaseProviderAdapter {
       } else if (eventType === "response.output_item.done") {
         // Output item completed - emit function call if that's what we were building
         if (currentFunctionCall) {
+          calledTool = true;
           yield {
             type: LlmStreamChunkType.ToolCall,
             toolCall: {
@@ -561,8 +583,17 @@ export class OpenAiAdapter extends BaseProviderAdapter {
       }
     }
 
+    const nativeTurn = calledTool
+      ? await settleStreamedTurn({
+          accumulate: async (replay) =>
+            this.responseToNativeTurn(await accumulateOpenAiResponse(replay)),
+          events,
+        })
+      : undefined;
+
     yield {
       type: LlmStreamChunkType.Done,
+      ...(nativeTurn ? { nativeTurn } : {}),
       usage: [this.extractUsage(usageResponse ?? {}, model)],
     };
   }
@@ -666,7 +697,7 @@ export class OpenAiAdapter extends BaseProviderAdapter {
     const openaiRequest = request as Record<string, unknown>;
     const input = openaiRequest.input as unknown[];
 
-    // Note: The function_call item has already been added via responseToHistoryItems
+    // Note: The function_call item has already been added via responseToNativeTurn
     // which is called before processing tool calls. This includes any required
     // reasoning items that precede the function_call.
 
@@ -786,29 +817,60 @@ export class OpenAiAdapter extends BaseProviderAdapter {
   //
 
   /**
-   * Sanitize history items for the OpenAI Responses API.
-   * Strips fields not accepted by specific item types (e.g., `name` on
-   * function_call_output items) to prevent 400 "Unknown parameter" errors.
+   * Convert history to Responses API input items. A recorded tool turn is
+   * replayed as the output items the model produced. Fields the API does not
+   * accept are stripped to prevent 400 "Unknown parameter" errors.
    */
-  private sanitizeInputItems(messages: LlmHistory): unknown[] {
-    return messages.map((item) => {
-      const typedItem = item as unknown as Record<string, unknown>;
-
-      // function_call_output only accepts: type, call_id, output, id, status
-      if (typedItem.type === LlmMessageType.FunctionCallOutput) {
-        const sanitized: Record<string, unknown> = {
-          type: typedItem.type,
-          call_id: typedItem.call_id,
-          output: typedItem.output,
-        };
-        if (typedItem.id) sanitized.id = typedItem.id;
-        if (typedItem.status) sanitized.status = typedItem.status;
-        return sanitized;
+  private sanitizeInputItems(
+    messages: LlmHistory,
+    { model }: { model: string },
+  ): unknown[] {
+    const items: unknown[] = [];
+    for (const group of groupHistory(messages, {
+      model,
+      provider: this.name,
+    })) {
+      if (group.kind === "message") {
+        items.push(group.message);
+      } else if (group.kind === "outputs") {
+        // function_call_output only accepts: type, call_id, output, id, status
+        for (const { call_id, id, output, status, type } of group.outputs) {
+          items.push({
+            type,
+            call_id,
+            output,
+            ...(id ? { id } : {}),
+            ...(status ? { status } : {}),
+          });
+        }
+      } else if (group.native) {
+        items.push(...group.native);
+      } else {
+        // An item id ties a call to the reasoning item stored beside it, and
+        // the API rejects one without the other
+        const hasReasoning = endsWithReasoning(items);
+        for (const {
+          nativeTurn: _nativeTurn,
+          thoughtSignature: _thoughtSignature,
+          ...call
+        } of group.calls) {
+          if (!hasReasoning) delete call.id;
+          items.push(call);
+        }
       }
+    }
+    return items;
+  }
 
-      // All other items pass through as-is
-      return item;
+  dropReasoning(request: unknown): boolean {
+    const openaiRequest = request as { input: Record<string, unknown>[] };
+    const kept = openaiRequest.input.filter(({ type }) => type !== "reasoning");
+    if (kept.length === openaiRequest.input.length) return false;
+    openaiRequest.input = kept.map((item) => {
+      const { id: _id, ...rest } = item;
+      return rest;
     });
+    return true;
   }
 
   private hasToolCalls(response: OpenAIRawResponse): boolean {

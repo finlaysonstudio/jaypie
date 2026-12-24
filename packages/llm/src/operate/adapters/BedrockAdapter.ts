@@ -2,6 +2,7 @@ import type {
   BedrockRuntimeClient,
   ConverseCommandInput,
   ConverseCommandOutput,
+  ConverseStreamOutput,
   DocumentFormat,
 } from "@aws-sdk/client-bedrock-runtime";
 import { JsonObject, NaturalSchema } from "@jaypie/types";
@@ -44,6 +45,14 @@ import {
 } from "../types.js";
 import { isTransientNetworkError } from "../retry/isTransientNetworkError.js";
 import { classifyProviderError } from "../../util/classifyProviderError.js";
+import { accumulateBedrockMessage } from "../../providers/bedrock/accumulateMessage.js";
+import {
+  appendInstructions,
+  findLastAssistant,
+  groupHistory,
+  parseCallArguments,
+  settleStreamedTurn,
+} from "../toolTurn.js";
 import { BaseProviderAdapter } from "./ProviderAdapter.interface.js";
 
 //
@@ -52,9 +61,16 @@ import { BaseProviderAdapter } from "./ProviderAdapter.interface.js";
 //
 
 type BedrockContentBlock =
+  | { reasoningContent: Record<string, unknown> }
   | { text: string }
   | { toolUse: { toolUseId: string; name: string; input: JsonObject } }
-  | { toolResult: { toolUseId: string; content: Array<{ text: string }> } }
+  | {
+      toolResult: {
+        content: Array<{ text: string }>;
+        status?: "error";
+        toolUseId: string;
+      };
+    }
   | { image: { format: string; source: { bytes: Uint8Array } } }
   | {
       document: {
@@ -87,6 +103,9 @@ type BedrockUsage = {
  * and later). Older Claude and Nova take no TTL and cache for five minutes.
  */
 const BEDROCK_CLAUDE_PATTERN = /anthropic\.claude-[a-z]+-(?:4-[5-9]|[5-9])/;
+
+/** Models that accept `toolResult.status` (Converse API reference) */
+const BEDROCK_TOOL_STATUS_PATTERN = /anthropic\.claude-|amazon\.nova-/;
 
 /**
  * Bedrock models known to reject `temperature`, matched anywhere in the id so
@@ -318,55 +337,53 @@ export class BedrockAdapter extends BaseProviderAdapter {
   buildRequest(request: OperateRequest): BedrockRequest {
     const messages: BedrockMessage[] = [];
 
-    for (const msg of request.messages) {
-      const typedMsg = msg as {
-        type?: string;
-        role?: string;
-        content?: string | LlmInputContent[];
-        name?: string;
-        arguments?: string;
-        call_id?: string;
-        output?: string;
-      };
+    const model = request.model || this.defaultModel;
 
-      if (typedMsg.role === "system") continue;
-
-      if (typedMsg.type === LlmMessageType.FunctionCall) {
-        let parsedInput: JsonObject;
-        try {
-          parsedInput = JSON.parse(typedMsg.arguments || "{}") as JsonObject;
-        } catch {
-          parsedInput = {};
+    for (const group of groupHistory(request.messages, {
+      model,
+      provider: this.name,
+    })) {
+      // One tool turn: the model's own message, or a rebuilt one
+      if (group.kind === "calls") {
+        if (group.native) {
+          messages.push(...(group.native as BedrockMessage[]));
+          continue;
         }
         messages.push({
           role: "assistant",
-          content: [
-            {
-              toolUse: {
-                toolUseId: typedMsg.call_id || "",
-                name: typedMsg.name || "",
-                input: parsedInput,
-              },
+          content: group.calls.map((call) => ({
+            toolUse: {
+              toolUseId: call.call_id || "",
+              name: call.name || "",
+              input: parseCallArguments(call),
             },
-          ],
+          })),
         });
         continue;
       }
 
-      if (typedMsg.type === LlmMessageType.FunctionCallOutput) {
+      // Converse expects every result of the turn in one user message
+      if (group.kind === "outputs") {
         messages.push({
           role: "user",
-          content: [
-            {
-              toolResult: {
-                toolUseId: typedMsg.call_id || "",
-                content: [{ text: typedMsg.output || "" }],
-              },
-            },
-          ],
+          content: group.outputs.map((output) =>
+            this.toolResultBlock({
+              failed: output.is_error,
+              model,
+              output: output.output || "",
+              toolUseId: output.call_id || "",
+            }),
+          ),
         });
         continue;
       }
+
+      const typedMsg = group.message as {
+        role?: string;
+        content?: string | LlmInputContent[];
+      };
+
+      if (typedMsg.role === "system") continue;
 
       if (typedMsg.role && typedMsg.content !== undefined) {
         messages.push({
@@ -376,7 +393,6 @@ export class BedrockAdapter extends BaseProviderAdapter {
       }
     }
 
-    const model = request.model || this.defaultModel;
     const bedrockRequest: BedrockRequest = {
       modelId: model,
       messages,
@@ -412,15 +428,7 @@ export class BedrockAdapter extends BaseProviderAdapter {
       };
     }
 
-    if (request.instructions && messages.length > 0) {
-      const lastMsg = messages[messages.length - 1];
-      if (lastMsg.content.length > 0) {
-        const firstBlock = lastMsg.content[0];
-        if ("text" in firstBlock) {
-          firstBlock.text = firstBlock.text + "\n\n" + request.instructions;
-        }
-      }
-    }
+    appendInstructions(messages, request);
 
     if (request.format) {
       if (this.useFakeToolForStructuredOutput(model)) {
@@ -714,7 +722,12 @@ export class BedrockAdapter extends BaseProviderAdapter {
     let usage: BedrockUsage | undefined;
     const model = bedrockRequest.modelId || this.defaultModel;
 
+    // Kept so a tool turn can be rebuilt whole, reasoning included
+    const events: ConverseStreamOutput[] = [];
+    let calledTool = false;
+
     for await (const event of response.stream) {
+      events.push(event);
       if (event.contentBlockStart?.start?.toolUse) {
         const toolUse = event.contentBlockStart.start.toolUse;
         currentToolCall = {
@@ -730,6 +743,7 @@ export class BedrockAdapter extends BaseProviderAdapter {
           currentToolCall.arguments += delta.toolUse.input;
         }
       } else if (event.contentBlockStop && currentToolCall) {
+        calledTool = true;
         yield {
           type: LlmStreamChunkType.ToolCall,
           toolCall: {
@@ -756,8 +770,18 @@ export class BedrockAdapter extends BaseProviderAdapter {
       }
     }
 
+    const nativeTurn = calledTool
+      ? await settleStreamedTurn({
+          accumulate: async (replay) => [
+            await accumulateBedrockMessage(replay),
+          ],
+          events,
+        })
+      : undefined;
+
     yield {
       type: LlmStreamChunkType.Done,
+      ...(nativeTurn ? { nativeTurn } : {}),
       usage: [this.usageFrom(usage, model)],
     };
   }
@@ -888,19 +912,79 @@ export class BedrockAdapter extends BaseProviderAdapter {
     result: StandardToolResult,
   ): BedrockRequest {
     const bedrockRequest = request as BedrockRequest;
+    const { messages } = bedrockRequest;
     const toolCallRaw = toolCall.raw as BedrockContentBlock;
-
-    bedrockRequest.messages.push({
-      role: "assistant",
-      content: [toolCallRaw],
+    const toolResult = this.toolResultBlock({
+      failed: result.success === false,
+      model: bedrockRequest.modelId || this.defaultModel,
+      output: result.output,
+      toolUseId: toolCall.callId,
     });
 
-    bedrockRequest.messages.push({
-      role: "user",
-      content: [this.formatToolResult(toolCall, result)],
-    });
+    // The loop appends the model's message ahead of its results
+    const turn = findLastAssistant(messages);
+    const hasCall = turn?.content.some(
+      (block) =>
+        "toolUse" in block && block.toolUse.toolUseId === toolCall.callId,
+    );
+    if (!hasCall) {
+      messages.push({ role: "assistant", content: [toolCallRaw] });
+    }
+
+    // Results of one turn share one user message
+    const last = messages[messages.length - 1];
+    if (last.role === "user") {
+      last.content.push(toolResult);
+    } else {
+      messages.push({ role: "user", content: [toolResult] });
+    }
 
     return bedrockRequest;
+  }
+
+  private toolResultBlock({
+    failed,
+    model,
+    output,
+    toolUseId,
+  }: {
+    failed?: boolean;
+    model: string;
+    output: string;
+    toolUseId: string;
+  }): BedrockContentBlock {
+    return {
+      toolResult: {
+        toolUseId,
+        content: [{ text: output }],
+        ...(failed && BEDROCK_TOOL_STATUS_PATTERN.test(model)
+          ? { status: "error" as const }
+          : {}),
+      },
+    };
+  }
+
+  responseToNativeTurn(response: unknown): unknown[] {
+    const message = (response as ConverseCommandOutput).output?.message;
+    if (!message) return [];
+    // Converse can return a blank text block but rejects one sent to it
+    const content = (message.content ?? []).filter(
+      ({ text }) => text === undefined || text.trim() !== "",
+    );
+    return [{ role: "assistant", content }];
+  }
+
+  dropReasoning(request: unknown): boolean {
+    let dropped = false;
+    for (const message of (request as BedrockRequest).messages) {
+      const kept = message.content.filter(
+        (block) => !("reasoningContent" in block),
+      );
+      if (kept.length === message.content.length) continue;
+      message.content = kept;
+      dropped = true;
+    }
+    return dropped;
   }
 
   //

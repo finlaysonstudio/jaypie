@@ -1215,15 +1215,41 @@ covers the case where they cannot be.
 
 ### Tool Turn Round Trip
 
-After a tool call, `OperateLoop.syncInputFromRequest` stores the provider
-request's own messages as the next turn's input, so `buildRequest` receives
-content already in the provider's format. Each adapter's content converter
-must return its native blocks unchanged; a converter that serializes or
-discards them corrupts the prompt again on every turn (#649). A failed tool
-goes through `appendToolResult` like a successful one, with
-`{"error": message}` as its output, so the model sees the failure.
-`src/operate/__tests__/toolBlockRoundTrip.spec.ts` covers every adapter; add
-new adapters to its `PROVIDERS` list.
+A turn that calls tools goes back to the provider as the model produced it:
+reasoning, signatures, text, and every call in one message, then the results.
+Anthropic, Gemini 3+, and OpenAI reject or degrade a turn whose reasoning is
+missing, reordered, or altered. `src/operate/toolTurn.ts` holds the shared
+parts.
+
+- **Capture.** `adapter.responseToNativeTurn(response)` returns the provider's
+  own message(s). `OperateLoop` appends them to the request once, before the
+  results; `appendToolResult` then adds only the result. In a stream the adapter
+  keeps the raw events, rebuilds the turn with the provider's accumulator, and
+  puts it on its `Done` chunk as `nativeTurn`, which `StreamLoop` consumes.
+- **Record.** The first `function_call` item of a turn carries
+  `nativeTurn: { items, model, provider }`. It exists only in loop state and
+  `exchange.pending.history`, so a parked call resumes with its reasoning.
+  `response.history`, `historyDelta`, and the input of a new call never have it.
+- **Rebuild.** `groupHistory()` splits history into messages, the calls of one
+  turn, and the results of one turn. Another provider or model cannot read the
+  reasoning, so a mismatch rebuilds the turn from its neutral calls.
+- **Append only.** Each request extends the one before it. `appendInstructions()`
+  keeps instructions on the prompt, once, on every turn; Anthropic rejects
+  replayed thinking when earlier content moves.
+- **Results.** Anthropic, Bedrock, and Gemini take every result of a turn in one
+  user message. A failed tool sends `{"error": message}`, marked `is_error` on
+  Anthropic and `status: "error"` on Bedrock Claude and Nova.
+- **Recovery.** When the provider refuses replayed reasoning
+  (`isRejectedReasoningError`), the loop calls `adapter.dropReasoning(request)`,
+  warns, and retries once. A resume with different tools or system causes this.
+
+After a tool call, `OperateLoop.syncInputFromRequest` stores the request's own
+messages as the next turn's input, so each adapter's converter must return its
+native blocks unchanged (#649).
+
+`reasoningRoundTrip.spec.ts` and `toolBlockRoundTrip.spec.ts` in
+`src/operate/__tests__` cover every adapter; add new adapters to both. The
+`reasoning` cell of the live matrix covers both loops against real providers.
 
 ### Operate Logging
 

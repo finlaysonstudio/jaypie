@@ -39,6 +39,14 @@ import {
 } from "../types.js";
 import { isTransientNetworkError } from "../retry/isTransientNetworkError.js";
 import { classifyProviderError } from "../../util/classifyProviderError.js";
+import { accumulateChatTurn } from "../../providers/chatCompletionsTurn.js";
+import {
+  appendInstructions,
+  findLastAssistant,
+  groupHistory,
+  type HistoryGroup,
+  settleStreamedTurn,
+} from "../toolTurn.js";
 import { FireworksClient } from "../../providers/fireworks/client.js";
 import { BaseProviderAdapter } from "./ProviderAdapter.interface.js";
 import {
@@ -54,6 +62,7 @@ import {
 interface FireworksMessage {
   role: "system" | "user" | "assistant" | "tool";
   content?: string | FireworksContentPart[] | null;
+  reasoning_content?: string;
   toolCalls?: FireworksToolCall[];
   toolCallId?: string;
 }
@@ -298,6 +307,9 @@ function messageToWire(message: FireworksMessage): Record<string, unknown> {
   if (message.content !== undefined) {
     wire.content = contentToWire(message.content);
   }
+  if (message.reasoning_content) {
+    wire.reasoning_content = message.reasoning_content;
+  }
   if (message.toolCalls) {
     wire.tool_calls = message.toolCalls;
   }
@@ -305,6 +317,17 @@ function messageToWire(message: FireworksMessage): Record<string, unknown> {
     wire.tool_call_id = message.toolCallId;
   }
   return wire;
+}
+
+/**
+ * The reasoning Fireworks requires back on a tool turn. It accepts only
+ * `reasoning_content`; some routes answer with `reasoning`.
+ */
+function replayedReasoning(
+  message: Partial<FireworksResponseMessage>,
+): Pick<FireworksMessage, "reasoning_content"> {
+  const reasoning = message.reasoning_content ?? message.reasoning;
+  return reasoning ? { reasoning_content: reasoning } : {};
 }
 
 // Fireworks error types based on HTTP status codes
@@ -403,17 +426,14 @@ export class FireworksAdapter extends BaseProviderAdapter {
   buildRequest(request: OperateRequest): FireworksRequest {
     // Convert messages to Fireworks format (OpenAI-compatible)
     const messages: FireworksMessage[] = this.convertMessagesToFireworks(
-      request.messages,
+      groupHistory(request.messages, {
+        model: request.model || this.defaultModel,
+        provider: this.name,
+      }),
       request.system,
     );
 
-    // Append instructions to last message if provided
-    if (request.instructions && messages.length > 0) {
-      const lastMsg = messages[messages.length - 1];
-      if (lastMsg.content && typeof lastMsg.content === "string") {
-        lastMsg.content = lastMsg.content + "\n\n" + request.instructions;
-      }
-    }
+    appendInstructions(messages, request);
 
     const fireworksRequest: FireworksRequest = {
       model: request.model || this.defaultModel,
@@ -718,7 +738,12 @@ export class FireworksAdapter extends BaseProviderAdapter {
     let usage: ChatCompletionsUsage | undefined;
     const model = fireworksRequest.model || this.defaultModel;
 
+    // Kept so a tool turn can be rebuilt whole, reasoning included
+    const events: JsonObject[] = [];
+    let calledTool = false;
+
     for await (const chunk of stream) {
+      events.push(chunk as JsonObject);
       // Handle different chunk types from Fireworks (OpenAI-compatible format)
       interface StreamChunk {
         choices?: Array<{
@@ -752,6 +777,7 @@ export class FireworksAdapter extends BaseProviderAdapter {
 
         // Handle tool calls
         if (delta?.tool_calls && delta.tool_calls.length > 0) {
+          calledTool = true;
           for (const toolCallDelta of delta.tool_calls) {
             if (toolCallDelta.id) {
               // New tool call starting
@@ -817,9 +843,20 @@ export class FireworksAdapter extends BaseProviderAdapter {
       }
     }
 
+    const nativeTurn = calledTool
+      ? await settleStreamedTurn({
+          accumulate: async (replay) =>
+            this.responseToNativeTurn({
+              choices: [{ message: await accumulateChatTurn(replay) }],
+            }),
+          events,
+        })
+      : undefined;
+
     // Emit done chunk with final usage
     yield {
       type: LlmStreamChunkType.Done,
+      ...(nativeTurn ? { nativeTurn } : {}),
       usage: [chatCompletionsUsage(usage, { model, provider: this.name })],
     };
   }
@@ -906,12 +943,15 @@ export class FireworksAdapter extends BaseProviderAdapter {
     const fireworksRequest = request as FireworksRequest;
     const toolCallRaw = toolCall.raw as FireworksToolCall;
 
-    // Add assistant message with the tool call
-    fireworksRequest.messages.push({
-      role: "assistant",
-      content: null,
-      toolCalls: [toolCallRaw],
-    });
+    // The loop appends the model's message ahead of its results
+    const turn = findLastAssistant(fireworksRequest.messages);
+    if (!turn?.toolCalls?.some(({ id }) => id === toolCall.callId)) {
+      fireworksRequest.messages.push({
+        role: "assistant",
+        content: null,
+        toolCalls: [toolCallRaw],
+      });
+    }
 
     // Add tool result message
     fireworksRequest.messages.push(this.formatToolResult(toolCall, result));
@@ -922,6 +962,19 @@ export class FireworksAdapter extends BaseProviderAdapter {
   //
   // History Management
   //
+
+  responseToNativeTurn(response: unknown): unknown[] {
+    const message = (response as FireworksResponse).choices[0]?.message;
+    if (!message) return [];
+    return [
+      {
+        role: "assistant",
+        content: message.content || null,
+        ...replayedReasoning(message),
+        toolCalls: message.toolCalls,
+      },
+    ];
+  }
 
   responseToHistoryItems(response: unknown): LlmHistory {
     const fireworksResponse = response as FireworksResponse;
@@ -1133,7 +1186,7 @@ export class FireworksAdapter extends BaseProviderAdapter {
   }
 
   private convertMessagesToFireworks(
-    messages: LlmHistory,
+    groups: HistoryGroup[],
     system?: string,
   ): FireworksMessage[] {
     const fireworksMessages: FireworksMessage[] = [];
@@ -1146,8 +1199,39 @@ export class FireworksAdapter extends BaseProviderAdapter {
       });
     }
 
-    for (const msg of messages) {
-      const message = msg as unknown as Record<string, unknown>;
+    for (const group of groups) {
+      // One tool turn: the model's own message, or a rebuilt one
+      if (group.kind === "calls") {
+        fireworksMessages.push(
+          ...((group.native as FireworksMessage[] | undefined) ?? [
+            {
+              role: "assistant" as const,
+              content: null,
+              toolCalls: group.calls.map((call) => ({
+                id: call.call_id as string,
+                type: "function" as const,
+                function: {
+                  name: call.name as string,
+                  arguments: call.arguments || "{}",
+                },
+              })),
+            },
+          ]),
+        );
+        continue;
+      }
+      if (group.kind === "outputs") {
+        for (const output of group.outputs) {
+          fireworksMessages.push({
+            role: "tool",
+            toolCallId: output.call_id as string,
+            content: output.output || "",
+          });
+        }
+        continue;
+      }
+
+      const { message } = group;
 
       // Handle different message types
       if (message.role === "system") {
@@ -1178,6 +1262,11 @@ export class FireworksAdapter extends BaseProviderAdapter {
           assistantMsg.toolCalls = message.tool_calls as FireworksToolCall[];
         }
 
+        // Reasoning belongs to the tool loop that produced it
+        if (assistantMsg.toolCalls) {
+          Object.assign(assistantMsg, replayedReasoning(message));
+        }
+
         fireworksMessages.push(assistantMsg);
       } else if (message.role === "tool") {
         fireworksMessages.push({
@@ -1202,27 +1291,6 @@ export class FireworksAdapter extends BaseProviderAdapter {
             ),
           });
         }
-      } else if (message.type === LlmMessageType.FunctionCall) {
-        fireworksMessages.push({
-          role: "assistant",
-          content: null,
-          toolCalls: [
-            {
-              id: message.call_id as string,
-              type: "function" as const,
-              function: {
-                name: message.name as string,
-                arguments: (message.arguments as string) || "{}",
-              },
-            },
-          ],
-        });
-      } else if (message.type === LlmMessageType.FunctionCallOutput) {
-        fireworksMessages.push({
-          role: "tool",
-          toolCallId: message.call_id as string,
-          content: (message.output as string) || "",
-        });
       }
     }
 

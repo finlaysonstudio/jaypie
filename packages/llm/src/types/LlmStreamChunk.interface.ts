@@ -58,6 +58,11 @@ export interface LlmStreamChunkToolResult {
 
 export interface LlmStreamChunkDone {
   type: LlmStreamChunkType.Done;
+  /**
+   * The provider's own message(s) for a turn that called tools. Passed from
+   * the adapter to the stream loop, which replays it; never yielded to callers.
+   */
+  nativeTurn?: unknown[];
   usage: LlmUsage;
 }
 

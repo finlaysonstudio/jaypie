@@ -44,6 +44,12 @@ import {
 } from "../types.js";
 import { isTransientNetworkError } from "../retry/isTransientNetworkError.js";
 import { classifyProviderError } from "../../util/classifyProviderError.js";
+import {
+  appendInstructions,
+  groupHistory,
+  parseCallArguments,
+  settleStreamedTurn,
+} from "../toolTurn.js";
 import { accumulateGoogleResponse } from "../../providers/google/accumulateResponse.js";
 import {
   GenerateContentParams,
@@ -138,6 +144,28 @@ const NOT_RETRYABLE_STATUS_CODES = [
 
 //
 //
+// Helpers
+//
+
+/**
+ * Gemini's `functionResponse.response` is a protobuf Struct, which only
+ * accepts plain objects. Some models accept scalars silently and others
+ * reject them, so any other value is wrapped in `{ result: value }`.
+ */
+function toResponseStruct(output: string): Record<string, unknown> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return { result: output };
+  }
+  return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : { result: parsed };
+}
+
+//
+//
 // Main
 //
 
@@ -211,7 +239,7 @@ export class GoogleAdapter extends BaseProviderAdapter {
     // Convert messages to Gemini format (Content[])
     const contents: GeminiContent[] = this.convertMessagesToContents(
       request.messages,
-      { system: request.system },
+      { model: request.model || this.defaultModel, system: request.system },
     );
 
     const geminiRequest: GeminiRequest = {
@@ -227,16 +255,7 @@ export class GoogleAdapter extends BaseProviderAdapter {
       };
     }
 
-    // Append instructions to the last user message if provided
-    if (request.instructions && contents.length > 0) {
-      const lastContent = contents[contents.length - 1];
-      if (lastContent.role === "user" && lastContent.parts) {
-        const lastPart = lastContent.parts[lastContent.parts.length - 1];
-        if (lastPart.text) {
-          lastPart.text = lastPart.text + "\n\n" + request.instructions;
-        }
-      }
-    }
+    appendInstructions(contents, request);
 
     // On a corrective retry turn (the model answered a format request with
     // prose), offer only the structured_output tool so the demanded call is the
@@ -599,7 +618,12 @@ export class GoogleAdapter extends BaseProviderAdapter {
     let usageMetadata: GeminiUsageMetadata | undefined;
     const model = geminiRequest.model || this.defaultModel;
 
+    // Kept so a tool turn can be rebuilt whole, signatures included
+    const events: GeminiRawResponse[] = [];
+    let calledTool = false;
+
     for await (const chunk of stream) {
+      events.push(chunk);
       const candidate = chunk.candidates?.[0];
       // The provider cut the response short (MAX_TOKENS, a safety finish)
       const incompleteReason = incompleteReasonFrom(
@@ -625,6 +649,7 @@ export class GoogleAdapter extends BaseProviderAdapter {
 
           // Handle function calls
           if (part.functionCall) {
+            calledTool = true;
             const functionCall = part.functionCall as GeminiFunctionCall;
             const currentFunctionCall = {
               id: functionCall.id || this.generateCallId(),
@@ -659,9 +684,18 @@ export class GoogleAdapter extends BaseProviderAdapter {
       }
     }
 
+    const nativeTurn = calledTool
+      ? await settleStreamedTurn({
+          accumulate: async (replay) =>
+            this.responseToNativeTurn(await accumulateGoogleResponse(replay)),
+          events,
+        })
+      : undefined;
+
     // Emit done chunk with final usage
     yield {
       type: LlmStreamChunkType.Done,
+      ...(nativeTurn ? { nativeTurn } : {}),
       usage: [this.usageFromMetadata(usageMetadata, model)],
     };
   }
@@ -759,31 +793,12 @@ export class GoogleAdapter extends BaseProviderAdapter {
     toolCall: StandardToolCall,
     result: StandardToolResult,
   ): GeminiPart {
-    // Gemini's `function_response.response` is a protobuf Struct, which only
-    // accepts plain objects. Some models (e.g. gemini-3.1-pro) accept scalar
-    // values silently; gemini-3.1-flash-lite rejects them. Parse the output
-    // and wrap any non-object value (string, number, boolean, array, null)
-    // in `{ result: value }` so every tool result is a valid Struct.
-    let responseData: Record<string, unknown>;
-    try {
-      const parsed = JSON.parse(result.output);
-      if (
-        parsed !== null &&
-        typeof parsed === "object" &&
-        !Array.isArray(parsed)
-      ) {
-        responseData = parsed as Record<string, unknown>;
-      } else {
-        responseData = { result: parsed };
-      }
-    } catch {
-      responseData = { result: result.output };
-    }
-
+    const { id } = (toolCall.raw as GeminiPart | undefined)?.functionCall ?? {};
     return {
       functionResponse: {
+        ...(id ? { id } : {}),
         name: toolCall.name,
-        response: responseData,
+        response: toResponseStruct(result.output),
       },
     };
   }
@@ -794,40 +809,55 @@ export class GoogleAdapter extends BaseProviderAdapter {
     result: StandardToolResult,
   ): GeminiRequest {
     const geminiRequest = request as GeminiRequest;
+    const { contents } = geminiRequest;
     const toolCallRaw = toolCall.raw as GeminiPart;
     const toolResponse = this.formatToolResult(toolCall, result);
 
-    // Get the last two contents to check for existing tool call/response pattern
-    const lastContent =
-      geminiRequest.contents[geminiRequest.contents.length - 1];
-    const secondLastContent =
-      geminiRequest.contents[geminiRequest.contents.length - 2];
+    // Gemini requires every call of a batch, then every response. The loop
+    // appends the model's content ahead of its responses; a call that is not
+    // there yet joins the open batch or starts one.
+    const isResponseContent = (content?: GeminiContent) =>
+      content?.role === "user" &&
+      Boolean(content.parts?.some((part) => part.functionResponse));
+    const last = contents[contents.length - 1];
+    const responses = isResponseContent(last) ? last : undefined;
+    const turn = contents[contents.length - (responses ? 2 : 1)];
+    const calls = turn?.parts?.some((part) => part.functionCall)
+      ? turn
+      : undefined;
 
-    // Check if we're adding to an existing tool call batch
-    // Pattern: [..., model (with functionCall), user (with functionResponse)]
-    const hasExistingToolBatch =
-      lastContent?.role === "user" &&
-      lastContent?.parts?.some((p) => p.functionResponse) &&
-      secondLastContent?.role === "model" &&
-      secondLastContent?.parts?.some((p) => p.functionCall);
-
-    if (hasExistingToolBatch) {
-      // Append to existing batch
-      secondLastContent.parts!.push(toolCallRaw);
-      lastContent.parts!.push(toolResponse);
-    } else {
-      // Create new batch
-      geminiRequest.contents.push({
-        role: "model",
-        parts: [toolCallRaw],
-      });
-      geminiRequest.contents.push({
-        role: "user",
-        parts: [toolResponse],
-      });
+    if (!calls) {
+      contents.push(
+        { role: "model", parts: [toolCallRaw] },
+        { role: "user", parts: [toolResponse] },
+      );
+      return geminiRequest;
     }
-
+    if (!calls.parts!.includes(toolCallRaw)) {
+      calls.parts!.push(toolCallRaw);
+    }
+    if (responses) {
+      responses.parts!.push(toolResponse);
+    } else {
+      contents.push({ role: "user", parts: [toolResponse] });
+    }
     return geminiRequest;
+  }
+
+  responseToNativeTurn(response: unknown): unknown[] {
+    const parts = (response as GeminiRawResponse).candidates?.[0]?.content
+      ?.parts;
+    if (!parts) return [];
+    return [
+      {
+        role: "model",
+        // Streams open and close with empty text parts, which carry nothing
+        // unless they hold a signature
+        parts: parts.filter(
+          (part) => part.text !== "" || part.thoughtSignature,
+        ),
+      },
+    ];
   }
 
   //
@@ -1020,11 +1050,74 @@ export class GoogleAdapter extends BaseProviderAdapter {
 
   private convertMessagesToContents(
     messages: LlmHistory,
-    { system }: { system?: string } = {},
+    { model, system }: { model: string; system?: string },
   ): GeminiContent[] {
     const contents: GeminiContent[] = [];
 
-    for (const message of messages) {
+    // Calls sent with an id; a response names the id it answers
+    const callIds = new Set<string>();
+
+    for (const group of groupHistory(messages, {
+      model,
+      provider: this.name,
+    })) {
+      // One tool turn: the model's own content, or a rebuilt one
+      if (group.kind === "calls") {
+        const turn = (group.native as GeminiContent[] | undefined) ?? [
+          {
+            role: "model" as const,
+            parts: group.calls.map((call): GeminiPart => ({
+              functionCall: {
+                name: call.name as string,
+                args: parseCallArguments(call),
+                id: call.call_id,
+              },
+              // Required for Gemini 3 and later
+              ...(call.thoughtSignature
+                ? { thoughtSignature: call.thoughtSignature as string }
+                : {}),
+            })),
+          },
+        ];
+        for (const { parts } of turn) {
+          for (const { functionCall } of parts ?? []) {
+            if (functionCall?.id) callIds.add(functionCall.id);
+          }
+        }
+        contents.push(...turn);
+        continue;
+      }
+
+      // Every response of the turn belongs in one content; interleaving them
+      // with calls is a 400
+      if (group.kind === "outputs") {
+        contents.push({
+          role: "user",
+          parts: group.outputs.map((output) => ({
+            functionResponse: {
+              ...(output.call_id && callIds.has(output.call_id)
+                ? { id: output.call_id }
+                : {}),
+              name: output.name || "function",
+              response: toResponseStruct(output.output || "{}"),
+            },
+          })),
+        });
+        continue;
+      }
+
+      const message = group.message as {
+        content?: unknown;
+        parts?: GeminiPart[];
+        role?: string;
+      };
+
+      // Content already in Gemini's format, carried from the previous request
+      if (Array.isArray(message.parts)) {
+        contents.push(message as GeminiContent);
+        continue;
+      }
+
       // Handle input/output messages
       if ("role" in message && "content" in message) {
         // The loop prepends the system prompt to history and also passes it
@@ -1042,54 +1135,6 @@ export class GoogleAdapter extends BaseProviderAdapter {
         contents.push({
           role,
           parts,
-        });
-      }
-      // Handle function call items
-      else if (
-        "type" in message &&
-        message.type === LlmMessageType.FunctionCall
-      ) {
-        // Build the function call part, including thoughtSignature if present
-        // (required for Gemini 3 models)
-        const functionCallPart: GeminiPart = {
-          functionCall: {
-            name: (message as any).name,
-            args: JSON.parse((message as any).arguments || "{}"),
-            id: (message as any).call_id,
-          },
-        };
-        // Preserve thoughtSignature for Gemini 3 models
-        if ((message as any).thoughtSignature) {
-          functionCallPart.thoughtSignature = (message as any).thoughtSignature;
-        }
-        contents.push({
-          role: "model",
-          parts: [functionCallPart],
-        });
-      }
-      // Handle function call output items
-      else if (
-        "type" in message &&
-        message.type === LlmMessageType.FunctionCallOutput
-      ) {
-        // Parse the output to get the actual response object
-        let responseData: Record<string, unknown>;
-        try {
-          responseData = JSON.parse((message as any).output || "{}");
-        } catch {
-          responseData = { result: (message as any).output };
-        }
-
-        contents.push({
-          role: "user",
-          parts: [
-            {
-              functionResponse: {
-                name: (message as any).name || "function",
-                response: responseData,
-              },
-            },
-          ],
         });
       }
     }
