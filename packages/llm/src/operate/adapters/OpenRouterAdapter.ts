@@ -39,7 +39,13 @@ import {
 } from "../types.js";
 import { isTransientNetworkError } from "../retry/isTransientNetworkError.js";
 import { classifyProviderError } from "../../util/classifyProviderError.js";
-import { accumulateChatTurn } from "../../providers/chatCompletionsTurn.js";
+import {
+  accumulateChatTurn,
+  type ChatToolCall,
+  type ChatToolCallPiece,
+  collectToolCall,
+  streamedToolCalls,
+} from "../../providers/chatCompletionsTurn.js";
 import {
   appendInstructions,
   findLastAssistant,
@@ -801,12 +807,8 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
       signal ? { signal } : undefined,
     ) as AsyncIterable<unknown>;
 
-    // Track current tool call being built
-    let currentToolCall: {
-      id: string;
-      name: string;
-      arguments: string;
-    } | null = null;
+    // Tool calls being built, by position in the turn
+    const toolCalls = new Map<number, ChatToolCall>();
 
     // Track usage for final chunk
     let usage: ChatCompletionsUsage | undefined;
@@ -823,10 +825,7 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
         choices?: Array<{
           delta?: {
             content?: string;
-            tool_calls?: Array<{
-              id?: string;
-              function?: { name?: string; arguments?: string };
-            }>;
+            tool_calls?: ChatToolCallPiece[];
           };
           finish_reason?: string;
         }>;
@@ -849,34 +848,8 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
         // Handle tool calls
         if (delta?.tool_calls && delta.tool_calls.length > 0) {
           calledTool = true;
-          for (const toolCallDelta of delta.tool_calls) {
-            if (toolCallDelta.id) {
-              // New tool call starting
-              if (currentToolCall) {
-                // Emit the previous tool call
-                yield {
-                  type: LlmStreamChunkType.ToolCall,
-                  toolCall: {
-                    id: currentToolCall.id,
-                    name: currentToolCall.name,
-                    arguments: currentToolCall.arguments,
-                  },
-                };
-              }
-              currentToolCall = {
-                id: toolCallDelta.id,
-                name: toolCallDelta.function?.name || "",
-                arguments: toolCallDelta.function?.arguments || "",
-              };
-            } else if (currentToolCall) {
-              // Continuing existing tool call
-              if (toolCallDelta.function?.name) {
-                currentToolCall.name += toolCallDelta.function.name;
-              }
-              if (toolCallDelta.function?.arguments) {
-                currentToolCall.arguments += toolCallDelta.function.arguments;
-              }
-            }
+          for (const piece of delta.tool_calls) {
+            collectToolCall(toolCalls, piece);
           }
         }
 
@@ -893,18 +866,7 @@ export class OpenRouterAdapter extends BaseProviderAdapter {
               error: incompleteStop(incompleteReason),
             };
           }
-          // Emit any pending tool call
-          if (currentToolCall) {
-            yield {
-              type: LlmStreamChunkType.ToolCall,
-              toolCall: {
-                id: currentToolCall.id,
-                name: currentToolCall.name,
-                arguments: currentToolCall.arguments,
-              },
-            };
-            currentToolCall = null;
-          }
+          yield* streamedToolCalls(toolCalls);
         }
       }
 

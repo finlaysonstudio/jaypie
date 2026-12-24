@@ -1226,6 +1226,10 @@ parts.
   results; `appendToolResult` then adds only the result. In a stream the adapter
   keeps the raw events, rebuilds the turn with the provider's accumulator, and
   puts it on its `Done` chunk as `nativeTurn`, which `StreamLoop` consumes.
+- **Parallel calls.** A stream can hold several calls open at once (Meta opens
+  every call before finishing the first), so pieces join by `output_index` or
+  `index`. A dropped call leaves the replayed turn without a result, which
+  providers refuse.
 - **Record.** The first `function_call` item of a turn carries
   `nativeTurn: { items, model, provider }`. It exists only in loop state and
   `exchange.pending.history`, so a parked call resumes with its reasoning.
@@ -1237,8 +1241,7 @@ parts.
   keeps instructions on the prompt, once, on every turn; Anthropic rejects
   replayed thinking when earlier content moves.
 - **Results.** Anthropic, Bedrock, and Gemini take every result of a turn in one
-  user message. Meta takes each result directly after its call, which
-  `MetaAdapter.toWireRequest` arranges as the request is sent. A failed tool sends `{"error": message}`, marked `is_error` on
+  user message. A failed tool sends `{"error": message}`, marked `is_error` on
   Anthropic and `status: "error"` on Bedrock Claude and Nova.
 - **Recovery.** When the provider refuses replayed reasoning
   (`isRejectedReasoningError`), the loop calls `adapter.dropReasoning(request)`,

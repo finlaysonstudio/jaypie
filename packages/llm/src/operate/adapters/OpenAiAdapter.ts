@@ -118,6 +118,27 @@ function incompleteReasonOf(
   return response.incomplete_details?.reason || LlmResponseStatus.Incomplete;
 }
 
+interface StreamedFunctionCall {
+  arguments: string;
+  callId: string;
+  id: string;
+  name: string;
+}
+
+/** The fields of the stream events that build a function call */
+interface FunctionCallEvent {
+  delta?: string;
+  item?: {
+    arguments?: string;
+    call_id?: string;
+    id?: string;
+    name?: string;
+    type?: string;
+  };
+  item_id?: string;
+  output_index?: number;
+}
+
 /**
  * Whether the model output that closes `items` includes its reasoning. Looks
  * back only as far as the last user message or tool result.
@@ -438,16 +459,6 @@ export class OpenAiAdapter extends BaseProviderAdapter {
   }
 
   /**
-   * Last step before a request is sent, for providers whose rules differ from
-   * OpenAI's. Returns a copy; the loop keeps building on the original.
-   */
-  protected toWireRequest(
-    request: Record<string, unknown>,
-  ): Record<string, unknown> {
-    return request;
-  }
-
-  /**
    * Send a request over the given transport. A rejected `temperature` is
    * remembered and the request retried without it, on either transport.
    */
@@ -461,7 +472,7 @@ export class OpenAiAdapter extends BaseProviderAdapter {
     signal?: AbortSignal;
   }): Promise<unknown> {
     try {
-      return await send(this.toWireRequest(openaiRequest));
+      return await send(openaiRequest);
     } catch (error) {
       if (signal?.aborted) return undefined;
 
@@ -473,7 +484,7 @@ export class OpenAiAdapter extends BaseProviderAdapter {
         this.rememberModelRejectsTemperature(openaiRequest.model as string);
         const retryRequest = { ...openaiRequest };
         delete retryRequest.temperature;
-        return await send(this.toWireRequest(retryRequest));
+        return await send(retryRequest);
       }
 
       throw error;
@@ -488,7 +499,7 @@ export class OpenAiAdapter extends BaseProviderAdapter {
     const openai = client as OpenAIClient;
     const baseRequest = request as Record<string, unknown>;
     const streamRequest = {
-      ...this.toWireRequest(baseRequest),
+      ...baseRequest,
       stream: true as const,
     };
 
@@ -497,13 +508,11 @@ export class OpenAiAdapter extends BaseProviderAdapter {
       signal ? { signal } : undefined,
     );
 
-    // Track current function call being built
-    let currentFunctionCall: {
-      id: string;
-      callId: string;
-      name: string;
-      arguments: string;
-    } | null = null;
+    // Calls being built. Parallel calls can be open at once (Meta opens every
+    // call before finishing the first), so each event finds its own.
+    const openCalls = new Map<unknown, StreamedFunctionCall>();
+    const keyOf = ({ item, item_id, output_index }: FunctionCallEvent) =>
+      output_index ?? item_id ?? item?.id ?? [...openCalls.keys()].pop();
 
     // Track usage for final chunk. The Responses API ends on a settled event
     // (`response.completed`/`response.incomplete`) with no `[DONE]`, so the
@@ -531,47 +540,42 @@ export class OpenAiAdapter extends BaseProviderAdapter {
           };
         }
       } else if (eventType === "response.function_call_arguments.delta") {
-        // Function call arguments delta - accumulate
-        const delta = (event as { delta?: string }).delta;
-        if (delta && currentFunctionCall) {
-          currentFunctionCall.arguments += delta;
+        const { delta } = event as FunctionCallEvent;
+        const call = openCalls.get(keyOf(event));
+        if (delta && call) {
+          call.arguments += delta;
         }
       } else if (eventType === "response.output_item.added") {
-        // New output item - check if it's a function call
-        const item = (
-          event as {
-            item?: {
-              type?: string;
-              id?: string;
-              call_id?: string;
-              name?: string;
-            };
-          }
-        ).item;
-        if (item?.type === "function_call") {
-          currentFunctionCall = {
-            id: item.id || "",
-            callId: item.call_id || "",
-            name: item.name || "",
+        const { item } = event as FunctionCallEvent;
+        if (item?.type === LlmMessageType.FunctionCall) {
+          openCalls.set(keyOf(event) ?? openCalls.size, {
             arguments: "",
-          };
+            callId: item.call_id || "",
+            id: item.id || "",
+            name: item.name || "",
+          });
         }
       } else if (eventType === "response.output_item.done") {
-        // Output item completed - emit function call if that's what we were building
-        if (currentFunctionCall) {
+        const { item } = event as FunctionCallEvent;
+        const key = keyOf(event);
+        const call = openCalls.get(key);
+        if (
+          call &&
+          (!item?.type || item.type === LlmMessageType.FunctionCall)
+        ) {
+          openCalls.delete(key);
           calledTool = true;
           yield {
             type: LlmStreamChunkType.ToolCall,
             toolCall: {
-              id: currentFunctionCall.callId,
-              name: currentFunctionCall.name,
-              arguments: currentFunctionCall.arguments,
+              id: call.callId,
+              name: call.name,
+              arguments: call.arguments || item?.arguments || "",
               // Preserve the item ID (fc_...) separately from call_id (call_...)
               // OpenAI Responses API requires both with correct prefixes
-              metadata: { itemId: currentFunctionCall.id },
+              metadata: { itemId: call.id },
             },
           };
-          currentFunctionCall = null;
         }
       } else if (
         eventType === "response.completed" ||

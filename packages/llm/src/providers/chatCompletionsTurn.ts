@@ -1,5 +1,10 @@
 import { JsonObject } from "@jaypie/types";
 
+import {
+  LlmStreamChunk,
+  LlmStreamChunkType,
+} from "../types/LlmStreamChunk.interface.js";
+
 //
 //
 // Types
@@ -7,10 +12,17 @@ import { JsonObject } from "@jaypie/types";
 
 type ReasoningDetail = Record<string, unknown> & { type?: string };
 
-interface ToolCall {
+export interface ChatToolCall {
   function: { arguments: string; name: string };
   id: string;
   type: "function";
+}
+
+/** One streamed piece of a tool call */
+export interface ChatToolCallPiece {
+  function?: { arguments?: string; name?: string };
+  id?: string;
+  index?: number;
 }
 
 export interface ChatTurn {
@@ -19,7 +31,7 @@ export interface ChatTurn {
   reasoning_content?: string;
   reasoning_details?: JsonObject[];
   role: "assistant";
-  toolCalls: ToolCall[];
+  toolCalls: ChatToolCall[];
 }
 
 interface ChatDelta {
@@ -27,11 +39,7 @@ interface ChatDelta {
   reasoning?: string | null;
   reasoning_content?: string | null;
   reasoning_details?: ReasoningDetail[] | null;
-  tool_calls?: {
-    function?: { arguments?: string; name?: string };
-    id?: string;
-    index?: number;
-  }[];
+  tool_calls?: ChatToolCallPiece[];
 }
 
 //
@@ -76,10 +84,56 @@ function appendDetail(
   }
 }
 
+function inOrder(calls: Map<number, ChatToolCall>): ChatToolCall[] {
+  return [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call);
+}
+
 //
 //
 // Main
 //
+
+/**
+ * Add a streamed piece to the call it belongs to. `index` identifies the call,
+ * since parallel calls can interleave. Without one, a new id starts a call and
+ * anything else continues the last.
+ */
+export function collectToolCall(
+  calls: Map<number, ChatToolCall>,
+  piece: ChatToolCallPiece,
+): void {
+  const last = calls.size - 1;
+  const starts = piece.id && piece.id !== calls.get(last)?.id;
+  const key = piece.index ?? (starts ? calls.size : Math.max(last, 0));
+  const call = calls.get(key) ?? {
+    function: { arguments: "", name: "" },
+    id: "",
+    type: "function" as const,
+  };
+  calls.set(key, call);
+  // Some servers repeat the id and name on every piece
+  const repeated = piece.id !== undefined && piece.id === call.id;
+  if (piece.id) call.id = piece.id;
+  if (!repeated) call.function.name += piece.function?.name ?? "";
+  call.function.arguments += piece.function?.arguments ?? "";
+}
+
+/** Emit the collected calls in order, once */
+export function* streamedToolCalls(
+  calls: Map<number, ChatToolCall>,
+): Generator<LlmStreamChunk> {
+  for (const call of inOrder(calls)) {
+    yield {
+      type: LlmStreamChunkType.ToolCall,
+      toolCall: {
+        id: call.id,
+        name: call.function.name,
+        arguments: call.function.arguments,
+      },
+    };
+  }
+  calls.clear();
+}
 
 /**
  * Accumulate an OpenAI-compatible Chat Completions stream into the assistant
@@ -89,7 +143,7 @@ function appendDetail(
 export async function accumulateChatTurn(
   stream: AsyncIterable<JsonObject>,
 ): Promise<ChatTurn> {
-  const calls = new Map<number, ToolCall>();
+  const calls = new Map<number, ChatToolCall>();
   const details: ReasoningDetail[] = [];
   let content = "";
   let reasoning = "";
@@ -106,18 +160,7 @@ export async function accumulateChatTurn(
       appendDetail(details, detail);
     }
     for (const piece of delta.tool_calls ?? []) {
-      // Without an index, an id starts a call and its absence continues one
-      const key =
-        piece.index ?? (piece.id ? calls.size : Math.max(calls.size - 1, 0));
-      const call = calls.get(key) ?? {
-        function: { arguments: "", name: "" },
-        id: "",
-        type: "function" as const,
-      };
-      calls.set(key, call);
-      if (piece.id) call.id = piece.id;
-      call.function.name += piece.function?.name ?? "";
-      call.function.arguments += piece.function?.arguments ?? "";
+      collectToolCall(calls, piece);
     }
   }
 
@@ -129,8 +172,6 @@ export async function accumulateChatTurn(
       ? { reasoning_details: details as JsonObject[] }
       : {}),
     role: "assistant",
-    toolCalls: [...calls.entries()]
-      .sort(([a], [b]) => a - b)
-      .map(([, call]) => call),
+    toolCalls: inOrder(calls),
   };
 }

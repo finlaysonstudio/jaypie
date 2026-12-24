@@ -492,27 +492,34 @@ function openAiOutput(turn: number): Item[] {
   ];
 }
 
-const openAiProvider = (adapter: () => ProviderAdapter): Provider => ({
+const openAiProvider = (
+  adapter: () => ProviderAdapter,
+  { interleaved = false }: { interleaved?: boolean } = {},
+): Provider => ({
   adapter,
   assistant: openAiOutput,
   client: (reply) => ({
     responses: {
       create: async (body: Item) => {
         const output = openAiOutput(reply(body));
+        const events = output.map((item, output_index) => [
+          {
+            item: { ...item, arguments: "" },
+            output_index,
+            type: "response.output_item.added",
+          },
+          {
+            delta: item.arguments,
+            output_index,
+            type: "response.function_call_arguments.delta",
+          },
+          { item, output_index, type: "response.output_item.done" },
+        ]);
         return iterate([
-          ...output.flatMap((item, output_index) => [
-            { item, output_index, type: "response.output_item.added" },
-            ...(item.type === "function_call"
-              ? [
-                  {
-                    delta: item.arguments,
-                    output_index,
-                    type: "response.function_call_arguments.delta",
-                  },
-                ]
-              : []),
-            { item, output_index, type: "response.output_item.done" },
-          ]),
+          // Meta opens every item before finishing the first
+          ...(interleaved
+            ? [0, 1, 2].flatMap((step) => events.map((item) => item[step]))
+            : events.flat()),
           {
             response: { output, status: "completed" },
             type: "response.completed",
@@ -533,7 +540,7 @@ const PROVIDERS: [string, Provider][] = [
   ["Bedrock", BEDROCK],
   ["Fireworks", FIREWORKS],
   ["Google", GOOGLE],
-  ["Meta", openAiProvider(() => new MetaAdapter())],
+  ["Meta", openAiProvider(() => new MetaAdapter(), { interleaved: true })],
   ["Mistral", MISTRAL],
   ["OpenAI", openAiProvider(() => new OpenAiAdapter())],
   ["OpenRouter", OPENROUTER],
@@ -636,25 +643,6 @@ describe("Reasoning round trip", () => {
     call.mockReset();
     call.mockImplementation(async ({ id }: { id: string }) => ({ found: id }));
   });
-
-  it.each(["operate", "stream"] as LoopName[])(
-    "Sends each result directly after its call on Meta (%s)",
-    async (loop) => {
-      const { sent } = await run({
-        loop,
-        provider: openAiProvider(() => new MetaAdapter()),
-      });
-      const ids = (sent[2].input as Item[])
-        .filter(({ call_id }) => call_id)
-        .map(({ call_id, type }) => `${type} ${call_id}`);
-      expect(ids).toEqual(
-        ["c1", "c2", "c3"].flatMap((id) => [
-          `function_call ${id}`,
-          `function_call_output ${id}`,
-        ]),
-      );
-    },
-  );
 
   describe.each(PROVIDERS)("%s", (_name, provider) => {
     const assistantItems = (body: Item) =>

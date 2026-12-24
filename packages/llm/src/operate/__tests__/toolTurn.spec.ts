@@ -173,6 +173,25 @@ describe("toolTurn", () => {
       ]);
     });
 
+    it("Keeps interleaved calls apart", async () => {
+      const piece = (index: number, value: string, id?: string) => ({
+        function: { arguments: value, ...(id ? { name: `do_${id}` } : {}) },
+        id,
+        index,
+      });
+      const turn = await accumulateChatTurn(
+        streamOf([
+          chat({ tool_calls: [piece(0, "{", "c1"), piece(1, "[", "c2")] }),
+          // The id and name repeated, as some servers do
+          chat({ tool_calls: [piece(0, "}", "c1"), piece(1, "]")] }),
+        ]),
+      );
+      expect(turn.toolCalls).toMatchObject([
+        { function: { arguments: "{}", name: "do_c1" }, id: "c1" },
+        { function: { arguments: "[]", name: "do_c2" }, id: "c2" },
+      ]);
+    });
+
     it("Joins tool calls streamed without an index", async () => {
       const turn = await accumulateChatTurn(
         streamOf([
