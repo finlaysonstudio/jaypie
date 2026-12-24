@@ -233,6 +233,11 @@ type OpenRouterContentPart =
   | { type: "image_url"; imageUrl: { url: string } }
   | { type: "file"; file: { filename?: string; fileData: string } };
 
+// Parts already in OpenRouter's format. After a tool call the loop carries the
+// provider request's own messages into the next turn, so `buildRequest`
+// receives these alongside the standardized input types (#649).
+const NATIVE_PART_TYPES = new Set<string>(["file", "image_url", "text"]);
+
 /**
  * Convert standardized content items to OpenRouter format. Images become
  * `image_url` parts and files become `file` parts; both pass through to
@@ -250,6 +255,11 @@ function convertContentToOpenRouter(
   const parts: OpenRouterContentPart[] = [];
 
   for (const item of content) {
+    if (NATIVE_PART_TYPES.has(item.type)) {
+      parts.push(item as unknown as OpenRouterContentPart);
+      continue;
+    }
+
     if (item.type === LlmMessageType.InputText) {
       parts.push({ type: "text", text: item.text });
       continue;

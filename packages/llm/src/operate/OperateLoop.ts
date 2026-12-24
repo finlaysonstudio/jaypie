@@ -1047,6 +1047,15 @@ export class OperateLoop {
               success: false,
               error: (error as Error).message,
             };
+
+            // Send the error to the model as a successful result is sent
+            currentProviderRequest = this.adapter.appendToolResult(
+              currentProviderRequest,
+              toolCall,
+              errorResult,
+            );
+            this.syncInputFromRequest(state, currentProviderRequest);
+
             state.responseBuilder.appendToHistory({
               call_id: toolCall.callId,
               name: toolCall.name,
@@ -1373,6 +1382,16 @@ export class OperateLoop {
             content: part.text,
             type: LlmMessageType.Message,
           } as LlmOutputMessage);
+        } else if (part.inlineData || part.fileData) {
+          // Media; GoogleAdapter accepts its native parts as message content
+          history.push({
+            content: [part],
+            role:
+              content.role === "model"
+                ? LlmMessageRole.Assistant
+                : LlmMessageRole.User,
+            type: LlmMessageType.Message,
+          } as unknown as LlmOutputMessage);
         } else if (part.functionCall) {
           // Function call
           const fc = part.functionCall as {
