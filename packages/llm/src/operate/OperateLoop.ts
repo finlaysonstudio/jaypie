@@ -48,6 +48,7 @@ import {
 } from "./loopStop.js";
 import { InputProcessor, inputProcessor } from "./input/index.js";
 import { emitProgress } from "./progress/index.js";
+import { offerTools } from "./offerTools.js";
 import { resolveResume } from "./resume/index.js";
 import {
   createResponseBuilder,
@@ -69,7 +70,6 @@ import {
   OperateLoopState,
   OperateRequest,
   PendingToolCall,
-  ProviderToolDefinition,
   ResolvedOperateOptions,
   StandardToolResult,
 } from "./types.js";
@@ -344,7 +344,10 @@ export class OperateLoop {
                 structuredOutputRetry: state.structuredOutputRetry,
                 system: options.system,
                 temperature: options.temperature,
-                tools: state.formattedTools,
+                tools: offerTools(state, {
+                  activeTools: options.activeTools,
+                  adapter: this.adapter,
+                }),
                 user: options.user,
               };
             }
@@ -482,15 +485,13 @@ export class OperateLoop {
     // Set initial history
     responseBuilder.setHistory([...history]);
 
-    const { formattedFormat, formattedTools, toolkit } =
-      this.buildTooling(options);
+    const { formattedFormat, toolkit } = this.buildTooling(options);
 
     return {
       consecutiveToolErrors: 0,
       currentInput: history,
       currentTurn: 0,
       formattedFormat,
-      formattedTools,
       maxTurns,
       responseBuilder,
       retries: 0,
@@ -500,13 +501,12 @@ export class OperateLoop {
   }
 
   /**
-   * Resolve the toolkit and format/tool projections from options. Shared by
+   * Resolve the toolkit and output schema from options. Shared by
    * fresh initialization and resume — tools are code, so the caller supplies
    * them on every segment.
    */
   private buildTooling(options: LlmOperateOptions): {
     formattedFormat?: JsonObject;
-    formattedTools?: ProviderToolDefinition[];
     toolkit?: Toolkit;
   } {
     // Get toolkit
@@ -528,24 +528,7 @@ export class OperateLoop {
       ) as JsonObject;
     }
 
-    // Format tools through adapter
-    // If format is provided but no toolkit, create an empty toolkit
-    // so that structured_output tool can be added for providers that need it
-    // (Anthropic, OpenRouter use tool-based structured output)
-    let formattedTools: ProviderToolDefinition[] | undefined;
-    if (toolkit) {
-      formattedTools = this.adapter.formatTools(toolkit, formattedFormat);
-    } else if (formattedFormat) {
-      // Create empty toolkit just for structured output
-      const emptyToolkit = new Toolkit([]);
-      formattedTools = this.adapter.formatTools(emptyToolkit, formattedFormat);
-      // Only include if there are tools (structured_output was added)
-      if (formattedTools.length === 0) {
-        formattedTools = undefined;
-      }
-    }
-
-    return { formattedFormat, formattedTools, toolkit };
+    return { formattedFormat, toolkit };
   }
 
   /**
@@ -565,8 +548,7 @@ export class OperateLoop {
     });
     const { exchange } = resume;
 
-    const { formattedFormat, formattedTools, toolkit } =
-      this.buildTooling(options);
+    const { formattedFormat, toolkit } = this.buildTooling(options);
 
     const responseBuilder = createResponseBuilder({
       model: options.model ?? this.adapter.defaultModel,
@@ -582,9 +564,9 @@ export class OperateLoop {
       currentTurn: pending.turn ?? 0,
       exchangeInitialHistoryLength: pending.initialHistoryLength ?? 0,
       formattedFormat,
-      formattedTools,
       initialUsageCount: exchange.response.usage?.length ?? 0,
       maxTurns: maxTurnsFromOptions(options),
+      offeredTools: exchange.request.tools,
       responseBuilder,
       resumedFromTurn: pending.turn ?? 0,
       retries: exchange.resolution?.retries ?? 0,
@@ -615,7 +597,10 @@ export class OperateLoop {
       stream: this.streamsTransport(),
       system: options.system,
       temperature: options.temperature,
-      tools: state.formattedTools,
+      tools: offerTools(state, {
+        activeTools: options.activeTools,
+        adapter: this.adapter,
+      }),
       user: options.user,
     };
   }

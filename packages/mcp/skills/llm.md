@@ -301,6 +301,27 @@ const custom = toolkit.filter((tool) => tool.name.startsWith("search_"));
 - The built-in tools (`random`, `roll`, `time`, `weather`) are annotated read-only
 - `fabricService({ readOnly: true })` propagates through `fabricTool` to the tool; `fabricTool({ readOnly })` overrides the service
 
+### Changing Tools Between Turns
+
+The tools offered to the model are formatted before every turn of `operate()` and `stream()`. Tools a running tool adds with `toolkit.extend()` are offered on the next turn. `activeTools` limits what a turn offers:
+
+```typescript
+const inHand = new Set(["find_tools"]);
+
+await Llm.operate("Book the trip", {
+  activeTools: ({ turn }) => (tool) => inHand.has(tool.name),
+  tools: toolkit, // find_tools adds names to inHand
+});
+```
+
+- Asked before each turn, starting at `turn` 1; a resumed exchange continues its count
+- Returns what `toolkit.filter()` accepts (a predicate or `{ readOnly }`), or `undefined` to offer every tool
+- Limits what the model reads; every tool in the toolkit stays callable
+- Cache markers and structured output tools stay with the adapter
+- Changing the tools changes the cached prompt prefix, so change them only when needed
+- Keep at least one tool offered once the conversation holds tool calls; Bedrock rejects the request otherwise
+- `exchange.request.tools` lists every tool offered across the turns
+
 ### External (Client-Side) Tools and Suspend/Resume
 
 A tool may declare `external: true` (and no `call`) to state its execution is owned by the caller — a browser tab, a device, a queue worker, a human. The definition travels to the provider; when the model calls it, the loop **parks** instead of executing:

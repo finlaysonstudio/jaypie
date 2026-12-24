@@ -2,6 +2,7 @@ export { default as Llm } from "./Llm.js";
 export * as LLM from "./constants.js";
 export type { LlmEffort, LlmEffortMap, LlmModelCost } from "./constants.js";
 export type {
+  LlmActiveTools,
   LlmCache,
   LlmCacheWriteTtl,
   LlmExchangeCallback,

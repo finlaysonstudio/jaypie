@@ -749,7 +749,7 @@ export class BedrockAdapter extends BaseProviderAdapter {
           toolCall: {
             id: currentToolCall.toolUseId,
             name: currentToolCall.name,
-            arguments: currentToolCall.arguments,
+            arguments: currentToolCall.arguments.trim() || "{}",
           },
         };
         currentToolCall = null;

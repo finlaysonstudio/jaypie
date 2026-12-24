@@ -1022,6 +1022,29 @@ provider payload. The built-in tools (`random`, `roll`, `time`, `weather`) are
 annotated read-only, and `fabricService({ readOnly: true })` propagates through
 `fabricTool`.
 
+### Changing Tools Between Turns
+
+The tools offered to the model are formatted before every turn of `operate()`
+and `stream()`. Tools a running tool adds with `toolkit.extend()` are offered on
+the next turn. `activeTools` limits what a turn offers:
+
+```typescript
+const inHand = new Set(["find_tools"]);
+
+await Llm.operate("Book the trip", {
+  activeTools: ({ turn }) => (tool) => inHand.has(tool.name),
+  tools: toolkit, // find_tools adds names to inHand
+});
+```
+
+- Asked before each turn, starting at `turn` 1; a resumed exchange continues its count
+- Returns what `toolkit.filter()` accepts (a predicate or `{ readOnly }`), or `undefined` to offer every tool
+- Limits what the model reads; every tool in the toolkit stays callable
+- Cache markers and structured output tools stay with the adapter
+- Changing the tools changes the cached prompt prefix, so change them only when needed
+- Keep at least one tool offered once the conversation holds tool calls; Bedrock rejects the request otherwise
+- `exchange.request.tools` lists every tool offered across the turns
+
 ### External (Client-Side) Tools and Suspend/Resume
 
 A tool may declare `external: true` (type `LlmExternalTool`, no `call`) to

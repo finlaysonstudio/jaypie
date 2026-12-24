@@ -237,10 +237,10 @@ export interface OperateLoopState {
   lastStopReason?: string;
   /** Model-request retries across all turns (exchange envelope) */
   retries: number;
-  /** Formatted tools for the provider */
-  formattedTools?: ProviderToolDefinition[];
   /** Maximum allowed turns */
   maxTurns: number;
+  /** Names of every tool offered to the model (exchange envelope) */
+  offeredTools?: string[];
   /** Response builder instance */
   responseBuilder: ResponseBuilder;
   /** Names of tool calls executed across all turns (report tally) */
