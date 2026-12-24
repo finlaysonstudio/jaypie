@@ -9,7 +9,7 @@ import {
   LlmOperateResponse,
   LlmUsageItem,
 } from "../../types/LlmProvider.interface.js";
-import { ProviderToolDefinition, ResolvedOperateOptions } from "../types.js";
+import { ResolvedOperateOptions } from "../types.js";
 
 /**
  * The loop state the envelope reads. Narrowed to the fields both the operate
@@ -17,8 +17,8 @@ import { ProviderToolDefinition, ResolvedOperateOptions } from "../types.js";
  */
 export interface ExchangeLoopState {
   formattedFormat?: JsonObject;
-  formattedTools?: ProviderToolDefinition[];
   lastStopReason?: string;
+  offeredTools?: string[];
   retries?: number;
 }
 
@@ -119,7 +119,7 @@ export function buildExchangeEnvelope({
       providerOptions: options.providerOptions,
       system: options.system,
       temperature: options.temperature,
-      tools: state.formattedTools?.map(({ name }) => name),
+      tools: state.offeredTools,
       turns: options.turns,
       user: options.user,
     },

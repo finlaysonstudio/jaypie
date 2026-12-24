@@ -21,7 +21,7 @@ import type {
   LlmOcrResponse,
 } from "./LlmOcr.interface.js";
 import { LlmStreamChunk } from "./LlmStreamChunk.interface.js";
-import { Toolkit } from "../tools/Toolkit.class.js";
+import { Toolkit, ToolkitFilter } from "../tools/Toolkit.class.js";
 
 // Enums
 
@@ -383,7 +383,7 @@ export interface LlmExchangeRequest {
   providerOptions?: JsonObject;
   system?: string;
   temperature?: number;
-  /** Names of tools offered to the model */
+  /** Names of every tool offered to the model, across all turns */
   tools?: string[];
   turns?: boolean | number;
   user?: string;
@@ -510,7 +510,19 @@ export type LlmExchangeCallback = (
  */
 export type LlmCache = boolean | 0 | "5m" | "1h";
 
+/** Chooses the tools a turn offers the model */
+export type LlmActiveTools = (context: {
+  /** The turn about to be requested, from 1 */
+  turn: number;
+}) => ToolkitFilter | undefined;
+
 export interface LlmOperateOptions {
+  /**
+   * Limits the tools offered to the model, asked before each turn (from 1).
+   * Return what `Toolkit.filter` accepts, or undefined to offer every tool.
+   * It narrows what the model reads; every tool stays callable.
+   */
+  activeTools?: LlmActiveTools;
   /**
    * Prompt caching for the stable request prefix (system prompt + tools).
    * Enabled by default; pass `false`/`0` to opt out, or `"5m"`/`"1h"` to set

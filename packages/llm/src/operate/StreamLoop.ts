@@ -54,6 +54,7 @@ import {
 import { ProviderAdapter } from "./adapters/ProviderAdapter.interface.js";
 import { HookRunner, hookRunner } from "./hooks/index.js";
 import { InputProcessor, inputProcessor } from "./input/index.js";
+import { offerTools } from "./offerTools.js";
 import { resolveResume } from "./resume/index.js";
 import {
   defaultRetryPolicy,
@@ -66,7 +67,6 @@ import {
   OperateContext,
   OperateRequest,
   PendingToolCall,
-  ProviderToolDefinition,
   ResolvedOperateOptions,
   StandardToolCall,
 } from "./types.js";
@@ -105,10 +105,11 @@ interface StreamLoopState {
   /** Text of the most recent streamed turn — the final answer */
   finalText: string;
   formattedFormat?: JsonObject;
-  formattedTools?: ProviderToolDefinition[];
   /** Usage entries seeded from a resumed envelope (excluded from the tally) */
   initialUsageCount?: number;
   maxTurns: number;
+  /** Names of every tool offered to the model (exchange envelope) */
+  offeredTools?: string[];
   /** External tool calls the stream parked on this segment */
   pending?: PendingToolCall[];
   /** Turn count seeded from a resumed envelope (excluded from the tally) */
@@ -291,7 +292,10 @@ export class StreamLoop {
               stream: true,
               system: options.system,
               temperature: options.temperature,
-              tools: state.formattedTools,
+              tools: offerTools(state, {
+                activeTools: options.activeTools,
+                adapter: this.adapter,
+              }),
               user: options.user,
             };
           } else {
@@ -375,8 +379,7 @@ export class StreamLoop {
     // Determine max turns
     const maxTurns = maxTurnsFromOptions(options);
 
-    const { formattedFormat, formattedTools, toolkit } =
-      this.buildTooling(options);
+    const { formattedFormat, toolkit } = this.buildTooling(options);
 
     return {
       consecutiveToolErrors: 0,
@@ -385,7 +388,6 @@ export class StreamLoop {
       deltaHistory: [],
       finalText: "",
       formattedFormat,
-      formattedTools,
       maxTurns,
       retries: 0,
       status: LlmResponseStatus.InProgress,
@@ -396,13 +398,12 @@ export class StreamLoop {
   }
 
   /**
-   * Resolve the toolkit and format/tool projections from options. Shared by
+   * Resolve the toolkit and output schema from options. Shared by
    * fresh initialization and resume — tools are code, so the caller supplies
    * them on every segment.
    */
   private buildTooling(options: LlmOperateOptions): {
     formattedFormat?: JsonObject;
-    formattedTools?: ProviderToolDefinition[];
     toolkit?: Toolkit;
   } {
     // Get toolkit
@@ -424,12 +425,7 @@ export class StreamLoop {
       ) as JsonObject;
     }
 
-    // Format tools through adapter
-    const formattedTools = toolkit
-      ? this.adapter.formatTools(toolkit, formattedFormat)
-      : undefined;
-
-    return { formattedFormat, formattedTools, toolkit };
+    return { formattedFormat, toolkit };
   }
 
   /**
@@ -450,8 +446,7 @@ export class StreamLoop {
       });
     const { exchange } = resume;
 
-    const { formattedFormat, formattedTools, toolkit } =
-      this.buildTooling(options);
+    const { formattedFormat, toolkit } = this.buildTooling(options);
 
     return {
       consecutiveToolErrors,
@@ -462,9 +457,9 @@ export class StreamLoop {
       deltaHistory: [...(exchange.response.historyDelta ?? []), ...resultItems],
       finalText: "",
       formattedFormat,
-      formattedTools,
       initialUsageCount: exchange.response.usage?.length ?? 0,
       maxTurns: maxTurnsFromOptions(options),
+      offeredTools: exchange.request.tools,
       resumedFromTurn: pending.turn ?? 0,
       retries: exchange.resolution?.retries ?? 0,
       status: LlmResponseStatus.InProgress,
@@ -613,7 +608,10 @@ export class StreamLoop {
       stream: true,
       system: options.system,
       temperature: options.temperature,
-      tools: state.formattedTools,
+      tools: offerTools(state, {
+        activeTools: options.activeTools,
+        adapter: this.adapter,
+      }),
       user: options.user,
     };
   }

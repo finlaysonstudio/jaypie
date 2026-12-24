@@ -1104,7 +1104,7 @@ export class AnthropicAdapter extends BaseProviderAdapter {
             toolCall: {
               id: currentToolCall.id,
               name: currentToolCall.name,
-              arguments: currentToolCall.arguments,
+              arguments: currentToolCall.arguments.trim() || "{}",
             },
           };
           currentToolCall = null;

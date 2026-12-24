@@ -570,7 +570,7 @@ export class OpenAiAdapter extends BaseProviderAdapter {
             toolCall: {
               id: call.callId,
               name: call.name,
-              arguments: call.arguments || item?.arguments || "",
+              arguments: call.arguments || item?.arguments || "{}",
               // Preserve the item ID (fc_...) separately from call_id (call_...)
               // OpenAI Responses API requires both with correct prefixes
               metadata: { itemId: call.id },

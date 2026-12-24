@@ -97,6 +97,10 @@ export class Toolkit {
   }
 
   private parseArgs(args: string) {
+    // A call without arguments may arrive as blank text
+    if (typeof args === "string" && args.trim() === "") {
+      return {};
+    }
     let parsedArgs;
     try {
       parsedArgs = JSON.parse(args);
