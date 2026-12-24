@@ -228,7 +228,7 @@ Clients must then send the body SHA-256 in `x-amz-content-sha256` on POST and PU
 
 The CloudFront access log bucket and WAF log bucket this construct creates block all public access, enforce SSL, are versioned, use SSE-S3, expire objects after `logRetention`, and carry `RemovalPolicy.RETAIN` with no auto-delete. They survive stack deletion. `waf.logRetention` overrides the retention for the WAF bucket alone.
 
-WAF logs always redact `authorization`, `cookie`, `x-amz-content-sha256`, and `x-api-key`. `waf.redactedHeaders` merges with that list rather than replacing it, and `waf.redactedFields` passes query string, URI path, and JSON body matchers through.
+WAF logs always redact `authorization`, `cookie`, `x-amz-content-sha256`, `x-amz-security-token`, and `x-api-key`. `waf.redactedHeaders` merges with that list rather than replacing it, and `waf.redactedFields` passes query string, URI path, and JSON body matchers through.
 
 ## JaypieWebDeploymentBucket
 

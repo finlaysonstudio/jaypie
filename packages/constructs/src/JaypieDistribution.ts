@@ -54,11 +54,14 @@ const DEFAULT_MANAGED_RULES = [
  * a header can only ever redact more. `x-amz-content-sha256` is included
  * because origin access control requires clients to send a hash of the request
  * body; for a low-entropy body an unredacted hash fingerprints the body.
+ * `x-amz-security-token` is included because requests signed with temporary AWS
+ * credentials carry the session token there.
  */
 export const DEFAULT_WAF_REDACTED_HEADERS = [
   "authorization",
   "cookie",
   "x-amz-content-sha256",
+  "x-amz-security-token",
   "x-api-key",
 ];
 
@@ -226,8 +229,8 @@ export interface JaypieWafConfig {
   /**
    * Extra request header names redacted from WAF logs. Merges with
    * `DEFAULT_WAF_REDACTED_HEADERS` (`authorization`, `cookie`,
-   * `x-amz-content-sha256`, `x-api-key`) rather than replacing it, so the
-   * defaults are always redacted. Matched case-insensitively.
+   * `x-amz-content-sha256`, `x-amz-security-token`, `x-api-key`) rather than
+   * replacing it, so the defaults are always redacted. Matched case-insensitively.
    */
   redactedHeaders?: string[];
 

@@ -81,7 +81,8 @@ its own delivery policy.
 ## Redact headers from WAF logs
 
 WAF logs record every request header. Jaypie always redacts
-`authorization`, `cookie`, `x-amz-content-sha256`, and `x-api-key`
+`authorization`, `cookie`, `x-amz-content-sha256`,
+`x-amz-security-token`, and `x-api-key`
 (`DEFAULT_WAF_REDACTED_HEADERS`). `redactedHeaders` names more:
 
 ```typescript
@@ -98,6 +99,8 @@ new JaypieDistribution(this, "Dist", {
 - `x-amz-content-sha256` is in the default because `originAccessControl`
   requires clients to send a SHA-256 of the request body. For a low-entropy body
   that hash is a body fingerprint.
+- `x-amz-security-token` is in the default because requests signed with temporary
+  AWS credentials carry the session token there.
 - `redactedFields` passes `wafv2.CfnLoggingConfiguration.FieldToMatchProperty`
   entries (query string, URI path, JSON body) through and layers on top of the
   redacted headers.
