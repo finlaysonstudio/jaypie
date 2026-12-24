@@ -34,7 +34,14 @@ import {
 import { determineModelProvider } from "../src/util/determineModelProvider.js";
 
 export type Capability =
-  "plain" | "tools" | "structured" | "both" | "pdf" | "image" | "temperature";
+  | "plain"
+  | "tools"
+  | "reasoning"
+  | "structured"
+  | "both"
+  | "pdf"
+  | "image"
+  | "temperature";
 
 export type ExpectedOutcome = "ok" | "warn" | "skip" | "fail";
 
@@ -52,6 +59,7 @@ export interface ModelConfig {
 export const CAPABILITIES: readonly Capability[] = [
   "plain",
   "tools",
+  "reasoning",
   "structured",
   "both",
   "pdf",

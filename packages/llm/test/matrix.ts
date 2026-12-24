@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 //
 // Smoke-test matrix: runs each model in `models.ts` through every capability
-// (plain, tools, structured, both, pdf, image) and prints a grid of
+// (plain, tools, reasoning, structured, both, pdf, image) and prints a grid of
 // outcomes. Non-zero exit when a cell mismatches its expected outcome, or
 // when a collective provider block (see COLLECTIVES) loses a row or column
 // majority.
@@ -39,6 +39,8 @@ import {
   LlmOperateInput,
   LlmOperateResponse,
   LlmResponseErrorReason,
+  LlmStreamChunkType,
+  LlmTool,
   toolkit,
 } from "../src/index.js";
 import { determineModelProvider } from "../src/util/determineModelProvider.js";
@@ -353,6 +355,124 @@ async function runTools(llm: Llm): Promise<CapabilityResult> {
   return { ok: true };
 }
 
+/**
+ * A two-step lookup no model can shortcut: both halves of the code, then the
+ * password it opens. Values are random, so only the tools can supply them.
+ */
+function vault(): { password: string; tools: LlmTool[] } {
+  const token = () => Math.random().toString(36).slice(2, 8).padEnd(6, "x");
+  const halves: Record<string, string> = { left: token(), right: token() };
+  const password = token();
+  return {
+    password,
+    tools: [
+      {
+        name: "get_code_half",
+        description: "Look up one half of the vault code",
+        parameters: {
+          type: "object",
+          properties: { side: { type: "string", enum: ["left", "right"] } },
+          required: ["side"],
+        },
+        type: "function",
+        call: ({ side }: { side: string }) => ({ half: halves[side] }),
+      } as LlmTool,
+      {
+        name: "open_vault",
+        description:
+          "Open the vault with the full code: the left half followed directly by the right half",
+        parameters: {
+          type: "object",
+          properties: { code: { type: "string" } },
+          required: ["code"],
+        },
+        type: "function",
+        call: ({ code }: { code: string }) =>
+          code === `${halves.left}${halves.right}`
+            ? { password }
+            : { error: "Wrong code" },
+      } as LlmTool,
+    ],
+  };
+}
+
+const VAULT_PROMPT =
+  "Look up both halves of the vault code, open the vault, and reply with the password inside.";
+
+function checkPassword(text: unknown, password: string): CapabilityResult {
+  return typeof text === "string" && text.includes(password)
+    ? { ok: true }
+    : { ok: false, detail: "password missing from the answer" };
+}
+
+/**
+ * One line naming each item of a request, with the tail of the call it belongs
+ * to: `user reasoning function_call#ab12 function_call_output#ab12`. A provider
+ * that refuses a tool turn is refusing this sequence.
+ */
+export function requestShape(request: unknown): string {
+  const { contents, input, messages } = (request ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const items = [input, messages, contents].find(Array.isArray) ?? [];
+  return (items as Record<string, unknown>[])
+    .map(({ call_id, role, type }) => {
+      const name = String(type ?? role);
+      return typeof call_id === "string"
+        ? `${name}#${call_id.slice(-4)}`
+        : name;
+    })
+    .join(" ");
+}
+
+/**
+ * Reasoning across tool turns, on both loops. A provider that validates
+ * replayed reasoning rejects the second or third request when it comes back
+ * altered. The loops recover from some rejections with a warning, which is a
+ * mismatch here, so a broken replay cannot pass as a recovery.
+ */
+async function runReasoning(llm: Llm): Promise<CapabilityResult> {
+  for (const loop of ["operate", "stream"] as const) {
+    let request: unknown;
+    const { password, tools } = vault();
+    const options = {
+      effort: "high" as const,
+      hooks: {
+        beforeEachModelRequest: ({
+          providerRequest,
+        }: {
+          providerRequest: unknown;
+        }) => {
+          request = providerRequest;
+        },
+      },
+      tools,
+      user: USER,
+    };
+    const run = async (): Promise<CapabilityResult> => {
+      if (loop === "operate") {
+        const result = await llm.operate(VAULT_PROMPT, options);
+        return earlyResult(result) ?? checkPassword(result.content, password);
+      }
+      let text = "";
+      for await (const chunk of llm.stream(VAULT_PROMPT, options)) {
+        if (chunk.type === LlmStreamChunkType.Text) text += chunk.content;
+        if (chunk.type === LlmStreamChunkType.Error) {
+          return errorResult(chunk.error);
+        }
+      }
+      return checkPassword(text, password);
+    };
+    const result = await run().catch(errorResult);
+    if (!result.ok) {
+      const shape = requestShape(request);
+      return { ...result, detail: `${loop}: ${result.detail} [${shape}]` };
+    }
+  }
+  return { ok: true };
+}
+
 async function runStructured(llm: Llm): Promise<CapabilityResult> {
   const result = await llm.operate("List exactly three primary colors.", {
     format: { colors: [String] },
@@ -466,6 +586,7 @@ async function runTemperature(llm: Llm): Promise<CapabilityResult> {
 const RUNNERS: Record<Capability, (llm: Llm) => Promise<CapabilityResult>> = {
   plain: runPlain,
   tools: runTools,
+  reasoning: runReasoning,
   structured: runStructured,
   both: runBoth,
   pdf: runPdf,
@@ -507,7 +628,7 @@ function limiterFor(model: ModelConfig): RateLimiter | undefined {
 
 /**
  * Wrap an Llm so every model request it issues waits on the model's rate
- * limiter first. Shadowing `operate` on the instance keeps the seven capability
+ * limiter first. Shadowing `operate` on the instance keeps the capability
  * runners unchanged and covers multi-turn loops, where one cell issues many
  * requests.
  */
@@ -542,6 +663,19 @@ function paced(llm: Llm, model: ModelConfig): Llm {
         },
       },
     })) as typeof llm.operate;
+
+  const stream = llm.stream.bind(llm);
+  llm.stream = ((input, options = {}) =>
+    stream(input, {
+      ...options,
+      hooks: {
+        ...options.hooks,
+        beforeEachModelRequest: async (context) => {
+          await limiter.acquire();
+          return options.hooks?.beforeEachModelRequest?.(context);
+        },
+      },
+    })) as typeof llm.stream;
   return llm;
 }
 

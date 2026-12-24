@@ -40,7 +40,20 @@ import {
   StandardToolResult,
 } from "../types.js";
 import { isTransientNetworkError } from "../retry/isTransientNetworkError.js";
+import {
+  type ChatToolCall,
+  type ChatToolCallPiece,
+  collectToolCall,
+  streamedToolCalls,
+} from "../../providers/chatCompletionsTurn.js";
 import { classifyProviderError } from "../../util/classifyProviderError.js";
+import {
+  appendInstructions,
+  findLastAssistant,
+  groupHistory,
+  type HistoryGroup,
+  settleStreamedTurn,
+} from "../toolTurn.js";
 import { accumulateMistralCompletion } from "../../providers/mistral/accumulateCompletion.js";
 import { MistralClient } from "../../providers/mistral/client.js";
 import {
@@ -547,17 +560,14 @@ export class MistralAdapter extends BaseProviderAdapter {
   buildRequest(request: OperateRequest): MistralRequest {
     // Convert messages to Mistral format (OpenAI-compatible)
     const messages: MistralMessage[] = this.convertMessagesToMistral(
-      request.messages,
+      groupHistory(request.messages, {
+        model: request.model || this.defaultModel,
+        provider: this.name,
+      }),
       request.system,
     );
 
-    // Append instructions to last message if provided
-    if (request.instructions && messages.length > 0) {
-      const lastMsg = messages[messages.length - 1];
-      if (lastMsg.content && typeof lastMsg.content === "string") {
-        lastMsg.content = lastMsg.content + "\n\n" + request.instructions;
-      }
-    }
+    appendInstructions(messages, request);
 
     const mistralRequest: MistralRequest = {
       model: request.model || this.defaultModel,
@@ -904,28 +914,26 @@ export class MistralAdapter extends BaseProviderAdapter {
       signal ? { signal } : undefined,
     ) as AsyncIterable<unknown>;
 
-    // Track current tool call being built
-    let currentToolCall: {
-      id: string;
-      name: string;
-      arguments: string;
-    } | null = null;
+    // Tool calls being built, by position in the turn
+    const toolCalls = new Map<number, ChatToolCall>();
 
     // Track usage for final chunk
     let usage: ChatCompletionsUsage | undefined;
     const model = mistralRequest.model || this.defaultModel;
 
+    // Kept so a tool turn can be rebuilt whole, reasoning included
+    const events: JsonObject[] = [];
+    let calledTool = false;
+
     for await (const chunk of stream) {
+      events.push(chunk as JsonObject);
       interface StreamChunk {
         choices?: Array<{
           delta?: {
             // A string normally; an array of thinking/text chunks when
             // reasoning is engaged.
             content?: string | MistralResponseContentPart[];
-            tool_calls?: Array<{
-              id?: string;
-              function?: { name?: string; arguments?: string };
-            }>;
+            tool_calls?: ChatToolCallPiece[];
           };
           finish_reason?: string;
         }>;
@@ -953,34 +961,9 @@ export class MistralAdapter extends BaseProviderAdapter {
 
         // Handle tool calls
         if (delta?.tool_calls && delta.tool_calls.length > 0) {
-          for (const toolCallDelta of delta.tool_calls) {
-            if (toolCallDelta.id) {
-              // New tool call starting
-              if (currentToolCall) {
-                // Emit the previous tool call
-                yield {
-                  type: LlmStreamChunkType.ToolCall,
-                  toolCall: {
-                    id: currentToolCall.id,
-                    name: currentToolCall.name,
-                    arguments: currentToolCall.arguments,
-                  },
-                };
-              }
-              currentToolCall = {
-                id: toolCallDelta.id,
-                name: toolCallDelta.function?.name || "",
-                arguments: toolCallDelta.function?.arguments || "",
-              };
-            } else if (currentToolCall) {
-              // Continuing existing tool call
-              if (toolCallDelta.function?.name) {
-                currentToolCall.name += toolCallDelta.function.name;
-              }
-              if (toolCallDelta.function?.arguments) {
-                currentToolCall.arguments += toolCallDelta.function.arguments;
-              }
-            }
+          calledTool = true;
+          for (const piece of delta.tool_calls) {
+            collectToolCall(toolCalls, piece);
           }
         }
 
@@ -997,18 +980,7 @@ export class MistralAdapter extends BaseProviderAdapter {
               error: incompleteStop(incompleteReason),
             };
           }
-          // Emit any pending tool call
-          if (currentToolCall) {
-            yield {
-              type: LlmStreamChunkType.ToolCall,
-              toolCall: {
-                id: currentToolCall.id,
-                name: currentToolCall.name,
-                arguments: currentToolCall.arguments,
-              },
-            };
-            currentToolCall = null;
-          }
+          yield* streamedToolCalls(toolCalls);
         }
       }
 
@@ -1018,9 +990,20 @@ export class MistralAdapter extends BaseProviderAdapter {
       }
     }
 
+    const nativeTurn = calledTool
+      ? await settleStreamedTurn({
+          accumulate: async (replay) =>
+            this.responseToNativeTurn(
+              await accumulateMistralCompletion(replay),
+            ),
+          events,
+        })
+      : undefined;
+
     // Emit done chunk with final usage
     yield {
       type: LlmStreamChunkType.Done,
+      ...(nativeTurn ? { nativeTurn } : {}),
       usage: [chatCompletionsUsage(usage, { model, provider: this.name })],
     };
   }
@@ -1107,12 +1090,15 @@ export class MistralAdapter extends BaseProviderAdapter {
     const mistralRequest = request as MistralRequest;
     const toolCallRaw = toolCall.raw as MistralToolCall;
 
-    // Add assistant message with the tool call
-    mistralRequest.messages.push({
-      role: "assistant",
-      content: null,
-      toolCalls: [toolCallRaw],
-    });
+    // The loop appends the model's message ahead of its results
+    const turn = findLastAssistant(mistralRequest.messages);
+    if (!turn?.toolCalls?.some(({ id }) => id === toolCall.callId)) {
+      mistralRequest.messages.push({
+        role: "assistant",
+        content: null,
+        toolCalls: [toolCallRaw],
+      });
+    }
 
     // Add tool result message
     mistralRequest.messages.push(this.formatToolResult(toolCall, result));
@@ -1123,6 +1109,19 @@ export class MistralAdapter extends BaseProviderAdapter {
   //
   // History Management
   //
+
+  responseToNativeTurn(response: unknown): unknown[] {
+    const message = (response as MistralResponse).choices[0]?.message;
+    if (!message) return [];
+    // `content` keeps its thinking chunks
+    return [
+      {
+        role: "assistant",
+        content: message.content || null,
+        toolCalls: message.toolCalls,
+      },
+    ];
+  }
 
   responseToHistoryItems(response: unknown): LlmHistory {
     const mistralResponse = response as MistralResponse;
@@ -1363,7 +1362,7 @@ export class MistralAdapter extends BaseProviderAdapter {
   }
 
   private convertMessagesToMistral(
-    messages: LlmHistory,
+    groups: HistoryGroup[],
     system?: string,
   ): MistralMessage[] {
     const mistralMessages: MistralMessage[] = [];
@@ -1376,8 +1375,39 @@ export class MistralAdapter extends BaseProviderAdapter {
       });
     }
 
-    for (const msg of messages) {
-      const message = msg as unknown as Record<string, unknown>;
+    for (const group of groups) {
+      // One tool turn: the model's own message, or a rebuilt one
+      if (group.kind === "calls") {
+        mistralMessages.push(
+          ...((group.native as MistralMessage[] | undefined) ?? [
+            {
+              role: "assistant" as const,
+              content: null,
+              toolCalls: group.calls.map((call) => ({
+                id: call.call_id as string,
+                type: "function" as const,
+                function: {
+                  name: call.name as string,
+                  arguments: call.arguments || "{}",
+                },
+              })),
+            },
+          ]),
+        );
+        continue;
+      }
+      if (group.kind === "outputs") {
+        for (const output of group.outputs) {
+          mistralMessages.push({
+            role: "tool",
+            toolCallId: output.call_id as string,
+            content: output.output || "",
+          });
+        }
+        continue;
+      }
+
+      const { message } = group;
 
       // Handle different message types
       if (message.role === "system") {
@@ -1432,27 +1462,6 @@ export class MistralAdapter extends BaseProviderAdapter {
             ),
           });
         }
-      } else if (message.type === LlmMessageType.FunctionCall) {
-        mistralMessages.push({
-          role: "assistant",
-          content: null,
-          toolCalls: [
-            {
-              id: message.call_id as string,
-              type: "function" as const,
-              function: {
-                name: message.name as string,
-                arguments: (message.arguments as string) || "{}",
-              },
-            },
-          ],
-        });
-      } else if (message.type === LlmMessageType.FunctionCallOutput) {
-        mistralMessages.push({
-          role: "tool",
-          toolCallId: message.call_id as string,
-          content: (message.output as string) || "",
-        });
       }
     }
 

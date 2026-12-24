@@ -45,6 +45,13 @@ import {
 import { isTransientNetworkError } from "../retry/isTransientNetworkError.js";
 import { classifyProviderError } from "../../util/classifyProviderError.js";
 import {
+  appendInstructions,
+  findLastAssistant,
+  groupHistory,
+  parseCallArguments,
+  settleStreamedTurn,
+} from "../toolTurn.js";
+import {
   accumulateAnthropicMessage,
   mergeDefinedFields,
 } from "../../providers/anthropic/accumulateMessage.js";
@@ -303,6 +310,8 @@ function parseDataUrl(
   return { mediaType: match[1], data: match[2] };
 }
 
+const THINKING_BLOCK_TYPES = new Set<string>(["redacted_thinking", "thinking"]);
+
 // Content blocks already in Anthropic's format. After a tool call the loop
 // carries the provider request's own messages into the next turn, so
 // `buildRequest` receives these alongside the standardized input types.
@@ -325,6 +334,11 @@ function convertContentToAnthropic(
 ): Anthropic.ContentBlockParam[] | string {
   if (typeof content === "string") {
     return content;
+  }
+
+  // A tool turn is the model's own message; any block type passes through
+  if (content.some(({ type }) => (type as string) === "tool_use")) {
+    return content as unknown as Anthropic.ContentBlockParam[];
   }
 
   return content.map((item): Anthropic.ContentBlockParam => {
@@ -611,51 +625,52 @@ export class AnthropicAdapter extends BaseProviderAdapter {
     // Convert messages to Anthropic format
     // Handle different message types: regular messages, function calls, and function outputs
     const messages: Anthropic.MessageParam[] = [];
+    const requestModel = request.model || this.defaultModel;
 
-    for (const msg of request.messages) {
-      const typedMsg = msg as {
-        type?: string;
+    for (const group of groupHistory(request.messages, {
+      model: requestModel,
+      provider: this.name,
+    })) {
+      // One tool turn: the model's own message, or a rebuilt one
+      if (group.kind === "calls") {
+        if (group.native) {
+          messages.push(...(group.native as Anthropic.MessageParam[]));
+          continue;
+        }
+        messages.push({
+          role: "assistant",
+          content: group.calls.map((call) => ({
+            type: "tool_use" as const,
+            id: call.call_id || "",
+            name: call.name || "",
+            input: parseCallArguments(call),
+          })),
+        });
+        continue;
+      }
+
+      // Every result of the turn belongs in one user message; splitting them
+      // teaches Claude to stop calling tools in parallel
+      if (group.kind === "outputs") {
+        messages.push({
+          role: "user",
+          content: group.outputs.map((output) => ({
+            type: "tool_result" as const,
+            tool_use_id: output.call_id || "",
+            content: output.output || "",
+            ...(output.is_error ? { is_error: true } : {}),
+          })),
+        });
+        continue;
+      }
+
+      const typedMsg = group.message as {
         role?: string;
         content?: string | LlmInputContent[];
-        name?: string;
-        arguments?: string;
-        call_id?: string;
-        output?: string;
       };
 
       // Skip system messages - Anthropic only accepts system as a top-level field
       if (typedMsg.role === "system") {
-        continue;
-      }
-
-      // Handle FunctionCall messages - convert to assistant message with tool_use
-      if (typedMsg.type === LlmMessageType.FunctionCall) {
-        messages.push({
-          role: "assistant",
-          content: [
-            {
-              type: "tool_use",
-              id: typedMsg.call_id || "",
-              name: typedMsg.name || "",
-              input: JSON.parse(typedMsg.arguments || "{}"),
-            },
-          ],
-        });
-        continue;
-      }
-
-      // Handle FunctionCallOutput messages - convert to user message with tool_result
-      if (typedMsg.type === LlmMessageType.FunctionCallOutput) {
-        messages.push({
-          role: "user",
-          content: [
-            {
-              type: "tool_result",
-              tool_use_id: typedMsg.call_id || "",
-              content: typedMsg.output || "",
-            },
-          ],
-        });
         continue;
       }
 
@@ -668,16 +683,9 @@ export class AnthropicAdapter extends BaseProviderAdapter {
       }
     }
 
-    // Append instructions to last message if provided
-    if (request.instructions && messages.length > 0) {
-      const lastMsg = messages[messages.length - 1];
-      if (typeof lastMsg.content === "string") {
-        lastMsg.content = lastMsg.content + "\n\n" + request.instructions;
-      }
-    }
+    appendInstructions(messages, request);
 
-    const model = (request.model ||
-      this.defaultModel) as Anthropic.MessageCreateParams["model"];
+    const model = requestModel as Anthropic.MessageCreateParams["model"];
     const anthropicRequest: AnthropicRequestParams = {
       model,
       messages,
@@ -1053,7 +1061,12 @@ export class AnthropicAdapter extends BaseProviderAdapter {
     let usage: AnthropicUsage = { input_tokens: 0, output_tokens: 0 };
     let model = streamRequest.model;
 
+    // Kept so a tool turn can be rebuilt whole, thinking included
+    const events: Anthropic.MessageStreamEvent[] = [];
+    let calledTool = false;
+
     for await (const event of stream) {
+      events.push(event);
       if (event.type === "message_start") {
         // Extract initial usage and model info
         const message = event.message;
@@ -1085,6 +1098,7 @@ export class AnthropicAdapter extends BaseProviderAdapter {
       } else if (event.type === "content_block_stop") {
         // If we were building a tool call, emit it now
         if (currentToolCall) {
+          calledTool = true;
           yield {
             type: LlmStreamChunkType.ToolCall,
             toolCall: {
@@ -1113,9 +1127,19 @@ export class AnthropicAdapter extends BaseProviderAdapter {
           usage = mergeDefinedFields(usage, event.usage as AnthropicUsage);
         }
       } else if (event.type === "message_stop") {
+        const nativeTurn = calledTool
+          ? await settleStreamedTurn({
+              accumulate: async (replay) =>
+                this.responseToNativeTurn(
+                  await accumulateAnthropicMessage(replay),
+                ),
+              events,
+            })
+          : undefined;
         // Emit done chunk with usage
         yield {
           type: LlmStreamChunkType.Done,
+          ...(nativeTurn ? { nativeTurn } : {}),
           usage: [this.usageFrom(usage, model)],
         };
       }
@@ -1217,6 +1241,7 @@ export class AnthropicAdapter extends BaseProviderAdapter {
       type: "tool_result",
       tool_use_id: toolCall.callId,
       content: result.output,
+      ...(result.success === false ? { is_error: true } : {}),
     };
   }
 
@@ -1226,21 +1251,52 @@ export class AnthropicAdapter extends BaseProviderAdapter {
     result: StandardToolResult,
   ): Anthropic.MessageCreateParams {
     const anthropicRequest = request as Anthropic.MessageCreateParams;
+    const { messages } = anthropicRequest;
     const toolCallRaw = toolCall.raw as Anthropic.ToolUseBlock;
+    const toolResult = this.formatToolResult(toolCall, result);
 
-    // Add assistant message with the tool use
-    anthropicRequest.messages.push({
-      role: "assistant",
-      content: [toolCallRaw],
-    });
+    // The loop appends the model's message ahead of its results
+    const turn = findLastAssistant(messages);
+    const hasCall =
+      Array.isArray(turn?.content) &&
+      turn.content.some(
+        (block) => block.type === "tool_use" && block.id === toolCall.callId,
+      );
+    if (!hasCall) {
+      messages.push({ role: "assistant", content: [toolCallRaw] });
+    }
 
-    // Add user message with the tool result
-    anthropicRequest.messages.push({
-      role: "user",
-      content: [this.formatToolResult(toolCall, result)],
-    });
+    // Results of one turn share one user message
+    const last = messages[messages.length - 1];
+    if (last.role === "user" && Array.isArray(last.content)) {
+      last.content.push(toolResult);
+    } else {
+      messages.push({ role: "user", content: [toolResult] });
+    }
 
     return anthropicRequest;
+  }
+
+  responseToNativeTurn(response: unknown): unknown[] {
+    // The API can return a blank text block but rejects one sent to it
+    const content = (response as Anthropic.Message).content.filter(
+      (block) => block.type !== "text" || block.text.trim() !== "",
+    );
+    return [{ role: PROVIDER.ANTHROPIC.ROLE.ASSISTANT, content }];
+  }
+
+  dropReasoning(request: unknown): boolean {
+    let dropped = false;
+    for (const message of (request as Anthropic.MessageCreateParams).messages) {
+      if (!Array.isArray(message.content)) continue;
+      const kept = message.content.filter(
+        ({ type }) => !THINKING_BLOCK_TYPES.has(type),
+      );
+      if (kept.length === message.content.length) continue;
+      message.content = kept;
+      dropped = true;
+    }
+    return dropped;
   }
 
   //

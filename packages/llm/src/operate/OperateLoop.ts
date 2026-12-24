@@ -13,7 +13,6 @@ import {
   LlmOperateInput,
   LlmOperateOptions,
   LlmOperateResponse,
-  LlmOutputMessage,
   LlmProgressEventType,
   LlmResponseStatus,
   LlmResumeOption,
@@ -74,6 +73,12 @@ import {
   ResolvedOperateOptions,
   StandardToolResult,
 } from "./types.js";
+import {
+  dropRecordedReasoning,
+  isRejectedReasoningError,
+  stripNativeTurns,
+  toNativeTurn,
+} from "./toolTurn.js";
 
 //
 //
@@ -369,6 +374,8 @@ export class OperateLoop {
               turn: state.currentTurn,
             };
           }
+          // Only the resume payload keeps recorded turns
+          response.history = stripNativeTurns(response.history);
 
           if (exchangeRequested || pendingBlock) {
             response.exchange = buildExchangeEnvelope({
@@ -414,6 +421,7 @@ export class OperateLoop {
       // can emit it before rethrowing to the caller.
       if (exchangeRequested) {
         const response = state.responseBuilder.build();
+        response.history = stripNativeTurns(response.history);
         if (!response.error) {
           const thrown = error as {
             detail?: string;
@@ -459,6 +467,7 @@ export class OperateLoop {
       input,
       options,
     );
+    const history = stripNativeTurns(processedInput.history);
 
     // Determine max turns
     const maxTurns = maxTurnsFromOptions(options);
@@ -471,14 +480,14 @@ export class OperateLoop {
     const responseBuilder = createResponseBuilder(responseBuilderConfig);
 
     // Set initial history
-    responseBuilder.setHistory([...processedInput.history]);
+    responseBuilder.setHistory([...history]);
 
     const { formattedFormat, formattedTools, toolkit } =
       this.buildTooling(options);
 
     return {
       consecutiveToolErrors: 0,
-      currentInput: processedInput.history,
+      currentInput: history,
       currentTurn: 0,
       formattedFormat,
       formattedTools,
@@ -733,7 +742,30 @@ export class OperateLoop {
       async () => {
         const response = await retryExecutor.execute(
           (signal, { onActivity }) =>
-            this.executeTransport({ onActivity, providerRequest, signal }),
+            this.executeTransport({
+              onActivity,
+              providerRequest,
+              signal,
+            }).catch((error: unknown) => {
+              if (
+                !isRejectedReasoningError(error) ||
+                !this.adapter.dropReasoning(providerRequest)
+              ) {
+                throw error;
+              }
+              // The history records the same turns, for a later resume
+              dropRecordedReasoning(state.responseBuilder.getHistory(), {
+                adapter: this.adapter,
+              });
+              log.warn(
+                "[operate] Provider rejected replayed reasoning; retrying without it",
+              );
+              return this.executeTransport({
+                onActivity,
+                providerRequest,
+                signal,
+              });
+            }),
           {
             context: {
               input: state.currentInput,
@@ -857,20 +889,22 @@ export class OperateLoop {
         // Track updated provider request for tool results
         let currentProviderRequest = providerRequest;
 
-        // Add all response output items to the request BEFORE processing tool calls
-        // This is critical for OpenAI which requires reasoning items to be present
-        // when function_call items reference them
-        const responseItems = this.adapter.responseToHistoryItems(response);
-        this.appendResponseItemsToRequest(
-          currentProviderRequest,
-          responseItems,
-        );
+        // Append the model's turn whole BEFORE processing tool calls: its
+        // reasoning, signatures, text, and calls belong to one message, and
+        // the results follow it
+        const turnItems = this.adapter.responseToNativeTurn(response);
+        this.appendTurnToRequest(currentProviderRequest, turnItems);
+        const nativeTurn = toNativeTurn({
+          items: turnItems,
+          model: options.model ?? this.adapter.defaultModel,
+          provider: this.adapter.name,
+        });
 
         // Record every requested call in history as a provider-neutral
         // function_call item (the shape StreamLoop uses). Each adapter's
         // buildRequest converts these back to its native format, which is
         // what makes the recorded history re-entrant on resume.
-        for (const toolCall of toolCalls) {
+        for (const [index, toolCall] of toolCalls.entries()) {
           const raw = toolCall.raw as Record<string, unknown> | undefined;
           const functionCallItem: Record<string, unknown> = {
             arguments: toolCall.arguments,
@@ -884,6 +918,10 @@ export class OperateLoop {
           // Preserve provider-specific fields (e.g., Gemini thoughtSignature)
           if (raw?.thoughtSignature) {
             functionCallItem.thoughtSignature = raw.thoughtSignature;
+          }
+          // The first call carries the turn, for a resume to replay
+          if (index === 0 && nativeTurn) {
+            functionCallItem.nativeTurn = nativeTurn;
           }
           state.responseBuilder.appendToHistory(
             functionCallItem as unknown as LlmToolCall,
@@ -1059,6 +1097,7 @@ export class OperateLoop {
             state.responseBuilder.appendToHistory({
               call_id: toolCall.callId,
               name: toolCall.name,
+              is_error: true,
               output: errorResult.output,
               type: LlmMessageType.FunctionCallOutput,
             } as LlmToolResult & { name: string });
@@ -1350,108 +1389,19 @@ export class OperateLoop {
       // Anthropic format
       state.currentInput = request.messages as LlmHistory;
     } else if (Array.isArray(request.contents)) {
-      // Gemini format - convert contents to history items
-      state.currentInput = this.convertGeminiContentsToHistory(
-        request.contents as Array<{
-          role: string;
-          parts?: Array<Record<string, unknown>>;
-        }>,
-      );
+      // Gemini format
+      state.currentInput = request.contents as LlmHistory;
     }
   }
 
   /**
-   * Convert Gemini contents format to internal history format.
+   * Append the model's own message(s) for a tool turn to the provider
+   * request's message array, whatever the provider names it.
    */
-  private convertGeminiContentsToHistory(
-    contents: Array<{ role: string; parts?: Array<Record<string, unknown>> }>,
-  ): LlmHistory {
-    const history: LlmHistory = [];
-
-    for (const content of contents) {
-      if (!content.parts) continue;
-
-      for (const part of content.parts) {
-        if (part.text && typeof part.text === "string") {
-          // Regular text message
-          history.push({
-            role:
-              content.role === "model"
-                ? LlmMessageRole.Assistant
-                : LlmMessageRole.User,
-            content: part.text,
-            type: LlmMessageType.Message,
-          } as LlmOutputMessage);
-        } else if (part.inlineData || part.fileData) {
-          // Media; GoogleAdapter accepts its native parts as message content
-          history.push({
-            content: [part],
-            role:
-              content.role === "model"
-                ? LlmMessageRole.Assistant
-                : LlmMessageRole.User,
-            type: LlmMessageType.Message,
-          } as unknown as LlmOutputMessage);
-        } else if (part.functionCall) {
-          // Function call
-          const fc = part.functionCall as {
-            name?: string;
-            args?: Record<string, unknown>;
-            id?: string;
-          };
-          // Preserve thoughtSignature for Gemini 3 models (required for tool calls)
-          const thoughtSignature = (part as { thoughtSignature?: string })
-            .thoughtSignature;
-          history.push({
-            type: LlmMessageType.FunctionCall,
-            name: fc.name || "",
-            arguments: JSON.stringify(fc.args || {}),
-            call_id: fc.id || "",
-            id: fc.id || "",
-            ...(thoughtSignature && { thoughtSignature }),
-          } as unknown as LlmToolCall);
-        } else if (part.functionResponse) {
-          // Function response
-          const fr = part.functionResponse as {
-            name?: string;
-            response?: Record<string, unknown>;
-          };
-          // Store name in the object even though it's not part of LlmToolResult type
-          // This allows round-trip conversion back to Gemini format
-          history.push({
-            type: LlmMessageType.FunctionCallOutput,
-            output: JSON.stringify(fr.response || {}),
-            call_id: "",
-            name: fr.name || "",
-          } as LlmToolResult & { name: string });
-        }
-      }
-    }
-
-    return history;
-  }
-
-  /**
-   * Append response items to the provider request.
-   * This adds all output items from a response (including reasoning, function_calls, etc.)
-   * to the request's input/messages array.
-   *
-   * This is critical for OpenAI which requires reasoning items to be present
-   * when function_call items reference them.
-   */
-  private appendResponseItemsToRequest(
-    request: unknown,
-    responseItems: LlmHistory,
-  ): void {
-    const requestObj = request as Record<string, unknown>;
-
-    if (Array.isArray(requestObj.input)) {
-      // OpenAI format
-      requestObj.input.push(...responseItems);
-    } else if (Array.isArray(requestObj.messages)) {
-      // Anthropic format
-      requestObj.messages.push(...responseItems);
-    }
+  private appendTurnToRequest(request: unknown, items: unknown[]): void {
+    const { contents, input, messages } = request as Record<string, unknown>;
+    const target = [input, messages, contents].find(Array.isArray);
+    target?.push(...items);
   }
 }
 

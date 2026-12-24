@@ -244,6 +244,26 @@ export interface ProviderAdapter {
    */
   responseToHistoryItems(response: unknown): LlmHistory;
 
+  /**
+   * The provider's own message(s) for a response that called tools, whole and
+   * in order: reasoning, signatures, text, and every call. The loop appends
+   * them to the request once, ahead of the results, and records them so a
+   * resume can replay them.
+   *
+   * @param response - Raw provider response
+   * @returns Native items for the request's message array
+   */
+  responseToNativeTurn(response: unknown): unknown[];
+
+  /**
+   * Remove replayed reasoning from a request, in place, after the provider
+   * rejected it (see `isRejectedReasoningError`). The calls and results stay.
+   *
+   * @param request - Provider-specific request object
+   * @returns True when something was removed, so a retry can differ
+   */
+  dropReasoning(request: unknown): boolean;
+
   //
   // Error Classification
   //
@@ -358,6 +378,20 @@ export abstract class BaseProviderAdapter implements ProviderAdapter {
   abstract responseToHistoryItems(response: unknown): LlmHistory;
   abstract classifyError(error: unknown): ClassifiedError;
   abstract isComplete(response: unknown): boolean;
+
+  /**
+   * Default: the history items are already the provider's own output
+   */
+  responseToNativeTurn(response: unknown): unknown[] {
+    return this.responseToHistoryItems(response);
+  }
+
+  /**
+   * Default: the provider does not validate replayed reasoning
+   */
+  dropReasoning(_request: unknown): boolean {
+    return false;
+  }
 
   /**
    * Whether OperateLoop may take a corrective turn when a `format` request

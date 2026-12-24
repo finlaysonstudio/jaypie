@@ -111,6 +111,7 @@ export function resolveResume({
       : JSON.stringify(result.output ?? null);
     resultItems.push({
       call_id: call.xid,
+      ...(failed ? { is_error: true } : {}),
       name: call.name,
       output,
       type: LlmMessageType.FunctionCallOutput,

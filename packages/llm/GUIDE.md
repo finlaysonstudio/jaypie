@@ -192,8 +192,8 @@ formatToolResult(toolCall: StandardToolCall, result: StandardToolResult): unknow
 
 /**
  * Append tool result to the request for the next turn.
- * The OperateLoop calls responseToHistoryItems() first,
- * so you may only need to add the result here.
+ * The loop has already appended the assistant message once, from
+ * responseToNativeTurn(). Add only the result here.
  */
 appendToolResult(
   request: unknown,
@@ -202,8 +202,6 @@ appendToolResult(
 ): unknown {
   const providerRequest = request as YourRequestType;
 
-  // Add assistant message with tool call (if not already added)
-  // Add tool result
   providerRequest.messages.push(this.formatToolResult(toolCall, result));
 
   return providerRequest;
@@ -216,19 +214,31 @@ appendToolResult(
 /**
  * Convert provider response items to LlmHistory format for storage.
  *
- * IMPORTANT: For multi-turn tool calling, this is called BEFORE
- * processing tool calls. Include all items needed for the next
- * request (e.g., OpenAI requires reasoning items to precede
- * function_call items).
+ * This is the neutral record returned to the caller. What the model sees on
+ * the next turn comes from responseToNativeTurn().
  */
 responseToHistoryItems(response: unknown): LlmHistory {
   const providerResponse = response as YourResponseType;
 
-  // For tool_use responses, you may return empty and let
-  // appendToolResult handle everything, OR return the items
-  // and have appendToolResult only add the result.
-
   return historyItems;
+}
+
+/**
+ * The provider's own message(s) for a response that called tools, whole and
+ * in order: reasoning, signatures, text, and every call. Return them
+ * unmodified. Defaults to responseToHistoryItems().
+ */
+responseToNativeTurn(response: unknown): unknown[] {
+  const providerResponse = response as YourResponseType;
+  return [providerResponse.message];
+}
+
+/**
+ * Remove replayed reasoning, in place, after the provider rejected it.
+ * Return true when something was removed. Defaults to false.
+ */
+dropReasoning(request: unknown): boolean {
+  return false;
 }
 ```
 
@@ -489,6 +499,7 @@ Test each method:
 - `formatToolResult` - Verify tool result formatting
 - `appendToolResult` - Verify tool result appending
 - `responseToHistoryItems` - Verify history conversion
+- `responseToNativeTurn` - Verify reasoning and every call return unmodified
 - `classifyError` - Verify error classification
 - `isComplete` - Verify completion detection
 

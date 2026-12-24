@@ -70,6 +70,12 @@ import {
   ResolvedOperateOptions,
   StandardToolCall,
 } from "./types.js";
+import {
+  dropRecordedReasoning,
+  isRejectedReasoningError,
+  stripNativeTurns,
+  toNativeTurn,
+} from "./toolTurn.js";
 
 //
 //
@@ -364,6 +370,7 @@ export class StreamLoop {
       input,
       options,
     );
+    const history = stripNativeTurns(processedInput.history);
 
     // Determine max turns
     const maxTurns = maxTurnsFromOptions(options);
@@ -373,7 +380,7 @@ export class StreamLoop {
 
     return {
       consecutiveToolErrors: 0,
-      currentInput: processedInput.history,
+      currentInput: history,
       currentTurn: 0,
       deltaHistory: [],
       finalText: "",
@@ -644,6 +651,8 @@ export class StreamLoop {
 
     // Collect tool calls from the stream
     const collectedToolCalls: StandardToolCall[] = [];
+    // The model's own message(s) for the turn, when it called tools
+    let turnItems: unknown[] | undefined;
 
     // Retry loop for connection-level failures
     const policy = resolveRetryPolicy({
@@ -744,6 +753,9 @@ export class StreamLoop {
             if (chunk.type === LlmStreamChunkType.Done && chunk.usage) {
               state.usageItems.push(...chunk.usage);
             }
+            if (chunk.type === LlmStreamChunkType.Done && chunk.nativeTurn) {
+              turnItems = chunk.nativeTurn;
+            }
 
             // Pass through error chunks; an adapter emits one when the
             // provider cut the response short, which settles the exchange
@@ -810,6 +822,20 @@ export class StreamLoop {
             });
             llmSpan?.finish();
             return { shouldContinue: false };
+          }
+
+          // Reasoning the provider will not accept back is dropped, once
+          if (
+            isRejectedReasoningError(error) &&
+            this.adapter.dropReasoning(providerRequest)
+          ) {
+            dropRecordedReasoning(state.currentInput, {
+              adapter: this.adapter,
+            });
+            log.warn(
+              "[stream] Provider rejected replayed reasoning; retrying without it",
+            );
+            continue;
           }
 
           // A rate limit draws on its own budget and waits the provider's
@@ -913,7 +939,12 @@ export class StreamLoop {
     // If we have tool calls and a toolkit, continue the loop
     if (collectedToolCalls.length > 0 && state.toolkit && state.maxTurns > 1) {
       // Add tool calls to history
-      for (const toolCall of collectedToolCalls) {
+      const nativeTurn = toNativeTurn({
+        items: turnItems,
+        model: options.model ?? this.adapter.defaultModel,
+        provider: this.adapter.name,
+      });
+      for (const [index, toolCall] of collectedToolCalls.entries()) {
         // Extract provider-specific metadata from the stream chunk
         const metadata = (toolCall.raw as Record<string, unknown>)?.metadata as
           Record<string, unknown> | undefined;
@@ -933,7 +964,11 @@ export class StreamLoop {
           historyItem.thoughtSignature = metadata.thoughtSignature;
         }
 
-        state.currentInput.push(historyItem as unknown as LlmToolCall);
+        // The first call carries the turn whole; the next request replays it
+        state.currentInput.push({
+          ...historyItem,
+          ...(index === 0 && nativeTurn ? { nativeTurn } : {}),
+        } as unknown as LlmToolCall);
         state.deltaHistory.push(historyItem as unknown as LlmToolCall);
       }
 
@@ -1063,6 +1098,7 @@ export class StreamLoop {
         });
         const errorItem = {
           type: LlmMessageType.FunctionCallOutput,
+          is_error: true,
           output: errorOutput,
           call_id: toolCall.callId,
           name: toolCall.name,
@@ -1086,58 +1122,6 @@ export class StreamLoop {
         }
       }
     }
-  }
-
-  /**
-   * Convert Gemini contents format to internal history format.
-   */
-  private convertGeminiContentsToHistory(
-    contents: Array<{ role: string; parts?: Array<Record<string, unknown>> }>,
-  ): LlmHistory {
-    const history: LlmHistory = [];
-
-    for (const content of contents) {
-      if (!content.parts) continue;
-
-      for (const part of content.parts) {
-        if (part.text && typeof part.text === "string") {
-          history.push({
-            role:
-              content.role === "model"
-                ? LlmMessageRole.Assistant
-                : LlmMessageRole.User,
-            content: part.text,
-            type: LlmMessageType.Message,
-          } as LlmOutputMessage);
-        } else if (part.functionCall) {
-          const fc = part.functionCall as {
-            name?: string;
-            args?: Record<string, unknown>;
-            id?: string;
-          };
-          history.push({
-            type: LlmMessageType.FunctionCall,
-            name: fc.name || "",
-            arguments: JSON.stringify(fc.args || {}),
-            call_id: fc.id || "",
-            id: fc.id || "",
-          } as unknown as LlmToolCall);
-        } else if (part.functionResponse) {
-          const fr = part.functionResponse as {
-            name?: string;
-            response?: Record<string, unknown>;
-          };
-          history.push({
-            type: LlmMessageType.FunctionCallOutput,
-            output: JSON.stringify(fr.response || {}),
-            call_id: "",
-            name: fr.name || "",
-          } as LlmToolResult & { name: string });
-        }
-      }
-    }
-
-    return history;
   }
 }
 
