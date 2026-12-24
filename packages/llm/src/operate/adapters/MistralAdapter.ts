@@ -270,6 +270,15 @@ type MistralContentPart =
   | { type: "image_url"; imageUrl: { url: string } }
   | { type: "document_url"; documentUrl: string; documentName?: string };
 
+// Parts already in Mistral's format. After a tool call the loop carries the
+// provider request's own messages into the next turn, so `buildRequest`
+// receives these alongside the standardized input types (#649).
+const NATIVE_PART_TYPES = new Set<string>([
+  "document_url",
+  "image_url",
+  "text",
+]);
+
 /**
  * Convert standardized content items to Mistral format. Images become
  * `image_url` parts; files become `document_url` parts carrying the base64
@@ -285,6 +294,11 @@ function convertContentToMistral(
   const parts: MistralContentPart[] = [];
 
   for (const item of content) {
+    if (NATIVE_PART_TYPES.has(item.type)) {
+      parts.push(item as unknown as MistralContentPart);
+      continue;
+    }
+
     if (item.type === LlmMessageType.InputText) {
       parts.push({ type: "text", text: item.text });
       continue;

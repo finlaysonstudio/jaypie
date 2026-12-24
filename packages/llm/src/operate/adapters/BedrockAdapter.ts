@@ -123,6 +123,26 @@ const MIME_TO_DOCUMENT_FORMAT: Record<string, DocumentFormat> = {
   "text/markdown": "md",
 };
 
+// Converse content blocks are keyed by kind and carry no `type`. After a tool
+// call the loop carries the provider request's own messages into the next
+// turn, so `buildRequest` receives these alongside the standardized input types.
+const NATIVE_BLOCK_KEYS = [
+  "document",
+  "image",
+  "reasoningContent",
+  "text",
+  "toolResult",
+  "toolUse",
+];
+
+function isNativeBlock(item: object): boolean {
+  return !("type" in item) && NATIVE_BLOCK_KEYS.some((key) => key in item);
+}
+
+/**
+ * Convert standardized content items to Converse format. Native blocks pass
+ * through unchanged; serializing them as text nests on every turn (#649).
+ */
 function convertContentToBedrock(
   content: string | LlmInputContent[],
 ): BedrockContentBlock[] {
@@ -131,6 +151,10 @@ function convertContentToBedrock(
   }
 
   return content.map((item): BedrockContentBlock => {
+    if (isNativeBlock(item)) {
+      return item as unknown as BedrockContentBlock;
+    }
+
     if (item.type === LlmMessageType.InputText) {
       return { text: item.text };
     }

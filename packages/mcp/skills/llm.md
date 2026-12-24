@@ -1143,7 +1143,7 @@ describe("LLM Integration", () => {
 3. **Provide clear tool descriptions** - LLMs use these to decide which tool to call
 4. **Use structured output** - More reliable than parsing free text
 5. **Track usage** - Monitor `response.usage` for cost management
-6. **Handle incomplete status** - Check `response.status` for tool errors or limits
+6. **Handle incomplete status** - Check `response.status` for tool errors or limits. A tool that throws sends `{"error": message}` to the model as its result, and the loop continues until consecutive errors reach the limit
 7. **Configure fallbacks** - Set up fallback providers for resilience against outages
 
 ## Common Options

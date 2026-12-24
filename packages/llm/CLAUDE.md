@@ -1213,6 +1213,18 @@ not initialized` (issue #474). The dynamic import stays the default because it
 is right whenever both copies are the same file (issue #429); registration
 covers the case where they cannot be.
 
+### Tool Turn Round Trip
+
+After a tool call, `OperateLoop.syncInputFromRequest` stores the provider
+request's own messages as the next turn's input, so `buildRequest` receives
+content already in the provider's format. Each adapter's content converter
+must return its native blocks unchanged; a converter that serializes or
+discards them corrupts the prompt again on every turn (#649). A failed tool
+goes through `appendToolResult` like a successful one, with
+`{"error": message}` as its output, so the model sees the failure.
+`src/operate/__tests__/toolBlockRoundTrip.spec.ts` covers every adapter; add
+new adapters to its `PROVIDERS` list.
+
 ### Operate Logging
 
 The operate loop logs `operate.input`, `operate.options`, `operate.request`,

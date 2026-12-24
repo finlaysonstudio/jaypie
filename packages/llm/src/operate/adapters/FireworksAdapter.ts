@@ -203,6 +203,11 @@ type FireworksContentPart =
   | { type: "text"; text: string }
   | { type: "image_url"; imageUrl: { url: string } };
 
+// Parts already in Fireworks's format. After a tool call the loop carries the
+// provider request's own messages into the next turn, so `buildRequest`
+// receives these alongside the standardized input types (#649).
+const NATIVE_PART_TYPES = new Set<string>(["image_url", "text"]);
+
 /**
  * Convert standardized content items to Fireworks format. Images become
  * `image_url` parts (vision models only; non-vision models 4xx — a
@@ -220,6 +225,11 @@ function convertContentToFireworks(
   const parts: FireworksContentPart[] = [];
 
   for (const item of content) {
+    if (NATIVE_PART_TYPES.has(item.type)) {
+      parts.push(item as unknown as FireworksContentPart);
+      continue;
+    }
+
     if (item.type === LlmMessageType.InputText) {
       parts.push({ type: "text", text: item.text });
       continue;

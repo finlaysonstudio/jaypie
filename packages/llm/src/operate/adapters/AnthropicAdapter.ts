@@ -303,8 +303,22 @@ function parseDataUrl(
   return { mediaType: match[1], data: match[2] };
 }
 
+// Content blocks already in Anthropic's format. After a tool call the loop
+// carries the provider request's own messages into the next turn, so
+// `buildRequest` receives these alongside the standardized input types.
+const NATIVE_BLOCK_TYPES = new Set<string>([
+  "document",
+  "image",
+  "redacted_thinking",
+  "text",
+  "thinking",
+  "tool_result",
+  "tool_use",
+]);
+
 /**
- * Convert standardized content items to Anthropic format
+ * Convert standardized content items to Anthropic format. Native blocks pass
+ * through unchanged; serializing them as text nests on every turn (#649).
  */
 function convertContentToAnthropic(
   content: string | LlmInputContent[],
@@ -314,6 +328,10 @@ function convertContentToAnthropic(
   }
 
   return content.map((item): Anthropic.ContentBlockParam => {
+    if (NATIVE_BLOCK_TYPES.has(item.type)) {
+      return item as unknown as Anthropic.ContentBlockParam;
+    }
+
     // Text content
     if (item.type === LlmMessageType.InputText) {
       return { type: "text", text: item.text };
