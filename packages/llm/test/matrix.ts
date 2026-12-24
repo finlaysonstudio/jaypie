@@ -399,13 +399,31 @@ function vault(): { password: string; tools: LlmTool[] } {
 const VAULT_PROMPT =
   "Look up both halves of the vault code, open the vault, and reply with the password inside.";
 
-function checkPassword(
-  text: unknown,
-  { loop, password }: { loop: string; password: string },
-): CapabilityResult {
+function checkPassword(text: unknown, password: string): CapabilityResult {
   return typeof text === "string" && text.includes(password)
     ? { ok: true }
-    : { ok: false, detail: `${loop}: password missing from the answer` };
+    : { ok: false, detail: "password missing from the answer" };
+}
+
+/**
+ * One line naming each item of a request, with the tail of the call it belongs
+ * to: `user reasoning function_call#ab12 function_call_output#ab12`. A provider
+ * that refuses a tool turn is refusing this sequence.
+ */
+export function requestShape(request: unknown): string {
+  const { contents, input, messages } = (request ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const items = [input, messages, contents].find(Array.isArray) ?? [];
+  return (items as Record<string, unknown>[])
+    .map(({ call_id, role, type }) => {
+      const name = String(type ?? role);
+      return typeof call_id === "string"
+        ? `${name}#${call_id.slice(-4)}`
+        : name;
+    })
+    .join(" ");
 }
 
 /**
@@ -415,34 +433,44 @@ function checkPassword(
  * mismatch here, so a broken replay cannot pass as a recovery.
  */
 async function runReasoning(llm: Llm): Promise<CapabilityResult> {
-  const settled = vault();
-  const result = await llm.operate(VAULT_PROMPT, {
-    effort: "high",
-    tools: settled.tools,
-    user: USER,
-  });
-  const early = earlyResult(result);
-  if (early) return early;
-  const operated = checkPassword(result.content, {
-    loop: "operate",
-    password: settled.password,
-  });
-  if (!operated.ok) return operated;
-
-  const streamed = vault();
-  let text = "";
-  for await (const chunk of llm.stream(VAULT_PROMPT, {
-    effort: "high",
-    tools: streamed.tools,
-    user: USER,
-  })) {
-    if (chunk.type === LlmStreamChunkType.Text) text += chunk.content;
-    if (chunk.type === LlmStreamChunkType.Error) {
-      const failed = errorResult(chunk.error);
-      return { ...failed, detail: `stream: ${failed.detail}` };
+  for (const loop of ["operate", "stream"] as const) {
+    let request: unknown;
+    const { password, tools } = vault();
+    const options = {
+      effort: "high" as const,
+      hooks: {
+        beforeEachModelRequest: ({
+          providerRequest,
+        }: {
+          providerRequest: unknown;
+        }) => {
+          request = providerRequest;
+        },
+      },
+      tools,
+      user: USER,
+    };
+    const run = async (): Promise<CapabilityResult> => {
+      if (loop === "operate") {
+        const result = await llm.operate(VAULT_PROMPT, options);
+        return earlyResult(result) ?? checkPassword(result.content, password);
+      }
+      let text = "";
+      for await (const chunk of llm.stream(VAULT_PROMPT, options)) {
+        if (chunk.type === LlmStreamChunkType.Text) text += chunk.content;
+        if (chunk.type === LlmStreamChunkType.Error) {
+          return errorResult(chunk.error);
+        }
+      }
+      return checkPassword(text, password);
+    };
+    const result = await run().catch(errorResult);
+    if (!result.ok) {
+      const shape = requestShape(request);
+      return { ...result, detail: `${loop}: ${result.detail} [${shape}]` };
     }
   }
-  return checkPassword(text, { loop: "stream", password: streamed.password });
+  return { ok: true };
 }
 
 async function runStructured(llm: Llm): Promise<CapabilityResult> {
