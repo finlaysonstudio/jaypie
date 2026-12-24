@@ -164,8 +164,9 @@ clones on write, and collapses cycles to `[Circular]`. Three layers, see
 
 1. **Name denylist with per-entry renders.** Names match case-insensitively
    ignoring `_`/`-`/spaces. Credentials (`password`, `apiKey`,
-   `authorization`, `clientSecret`, …) render `sk_<last4>`/`md5_<last4>`
-   via `redactAuth`; bank identifiers (`accountNumber`, `routingNumber`,
+   `authorization`, `clientSecret`, …) and the credential headers of an HTTP
+   event (`cookie`, `cookies`, `set-cookie`, `x-amz-security-token`) render
+   `sk_<last4>`/`md5_<last4>` via `redactAuth`; bank identifiers (`accountNumber`, `routingNumber`,
    `iban`, `ssn`, `taxId`) render `…<last4>`; card numbers (`cardNumber`,
    `pan`, …) render `<bin>…<last4>`; `cvv`/`pin`/`otp`/`securityCode`
    render the literal `redacted` with no partial reveal. Values too short

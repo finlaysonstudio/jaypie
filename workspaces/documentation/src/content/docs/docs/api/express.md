@@ -60,8 +60,8 @@ app.post(
 ```
 
 `sensitiveHeaders` adds to the always-redacted defaults
-(`EXPRESS.HEADER.SENSITIVE`: `authorization`, `cookie`, `set-cookie`) and matches
-without regard to case. `logBody: false` omits the body, for a route whose
+(`EXPRESS.HEADER.SENSITIVE`: `authorization`, `cookie`, `set-cookie`,
+`x-amz-security-token`) and matches without regard to case. `logBody: false` omits the body, for a route whose
 payload is third-party data the log should not carry. Without either option the
 handler logs exactly what it always has.
 

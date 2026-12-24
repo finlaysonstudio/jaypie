@@ -217,7 +217,7 @@ Names match case-insensitively ignoring `_`, `-`, and spaces (`routing_number` �
 
 | Names | Render |
 |-------|--------|
-| `authorization`, `password`, `apiKey`, `clientSecret`, `accessToken`, `refreshToken`, `privateKey`, `sessionToken`, … | `sk_<last4>` for sk-prefixed values, `md5_<last4>` otherwise |
+| `authorization`, `password`, `apiKey`, `clientSecret`, `accessToken`, `refreshToken`, `privateKey`, `sessionToken`, `cookie`, `cookies`, `set-cookie`, `x-amz-security-token`, … | `sk_<last4>` for sk-prefixed values, `md5_<last4>` otherwise |
 | `accountNumber`, `routingNumber`, `iban`, `ssn`, `socialSecurityNumber`, `taxId` | Last four: `…6789` |
 | `cardNumber`, `creditCardNumber`, `pan`, `ccNumber` | BIN and last four: `411111…1111` |
 | `cvv`, `cvc`, `pin`, `otp`, `securityCode`, `mfaCode` | `redacted` — never any part of the value |
@@ -263,7 +263,7 @@ The `redact` hook runs ahead of built-in rules on every node; return a replaceme
 
 `expressHandler` redacts request headers from its own list, not from
 `redactKeys`. `EXPRESS.HEADER.SENSITIVE` (`authorization`, `cookie`,
-`set-cookie`) always applies; a route adds to it per handler:
+`set-cookie`, `x-amz-security-token`) always applies; a route adds to it per handler:
 
 ```typescript
 expressHandler(handleWebhook, {
@@ -274,6 +274,10 @@ expressHandler(handleWebhook, {
 
 Reach for this on inbound webhook routes, where the provider signature header
 and the payload both belong out of the log. See ~express.
+
+`lambdaHandler` and `lambdaStreamHandler` log the whole event through the
+field-name rules above, which cover the same four headers and the event's
+`cookies` array. Add others with `redactKeys` or `LOG_REDACT_KEYS`.
 
 ## Lambda Logging
 
