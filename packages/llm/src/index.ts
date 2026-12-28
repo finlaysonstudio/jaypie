@@ -37,6 +37,7 @@ export type {
   LlmProvider,
   LlmResumeOption,
   LlmToolResultInput,
+  LlmTurnMessages,
   LlmUsage,
   LlmUsageItem,
 } from "./types/LlmProvider.interface.js";

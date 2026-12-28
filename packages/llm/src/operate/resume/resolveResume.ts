@@ -9,6 +9,7 @@ import {
   LlmToolResult,
 } from "../../types/LlmProvider.interface.js";
 import { getLogger } from "../../util/index.js";
+import { countPrompts } from "../toolTurn.js";
 
 //
 //
@@ -22,6 +23,8 @@ export interface ResolvedResume {
   history: LlmHistory;
   /** The validated pending block off the envelope */
   pending: LlmExchangePending;
+  /** Prompts the exchange began with, when messages were added since */
+  promptCount?: number;
   /** Just the appended function_call_output items, in pending-call order */
   resultItems: LlmHistory;
 }
@@ -119,10 +122,15 @@ export function resolveResume({
     consecutiveToolErrors = failed ? consecutiveToolErrors + 1 : 0;
   }
 
+  const added = countPrompts(exchange.response.historyDelta ?? []);
+
   return {
     consecutiveToolErrors,
     history: [...pending.history, ...resultItems],
     pending,
+    ...(added > 0
+      ? { promptCount: countPrompts(pending.history) - added }
+      : {}),
     resultItems,
   };
 }

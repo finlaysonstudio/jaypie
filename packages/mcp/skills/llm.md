@@ -322,6 +322,24 @@ await Llm.operate("Book the trip", {
 - Keep at least one tool offered once the conversation holds tool calls; Bedrock rejects the request otherwise
 - `exchange.request.tools` lists every tool offered across the turns
 
+### Adding Messages Between Turns
+
+`messages` adds to the conversation while `operate()` or `stream()` runs, so a user who writes during a long tool loop is heard on the next turn:
+
+```typescript
+await Llm.operate("Plan the trip", {
+  messages: async ({ turn }) => inbox.drain(), // LlmInputMessage[] | undefined
+  tools: toolkit,
+});
+```
+
+- Asked once before each turn, starting at `turn` 1; a resumed exchange continues its count
+- Messages follow the previous turn's tool results, and join `history` and the exchange envelope
+- `undefined` or an empty array adds nothing
+- A retry does not ask again, and a fallback model receives what earlier attempts were given, so a queue may drain on read
+- `instructions` stay with the original prompt; `data` placeholders are not applied to added messages
+- Not asked after the final answer. Messages that arrive while the model writes it stay with the caller, who can start a new call with `history`
+
 ### External (Client-Side) Tools and Suspend/Resume
 
 A tool may declare `external: true` (and no `call`) to state its execution is owned by the caller — a browser tab, a device, a queue worker, a human. The definition travels to the provider; when the model calls it, the loop **parks** instead of executing:

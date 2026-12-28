@@ -1,6 +1,7 @@
 import { BadGatewayError, BadRequestError } from "@jaypie/errors";
 import { JsonObject } from "@jaypie/types";
 
+import { addMessages } from "./addMessages.js";
 import { ERROR, maxTurnsStop, toolErrorsStop } from "./loopStop.js";
 import { MAX_CONSECUTIVE_TOOL_ERRORS } from "./OperateLoop.js";
 import { toLlmError } from "../errors/toLlmError.js";
@@ -112,6 +113,8 @@ interface StreamLoopState {
   offeredTools?: string[];
   /** External tool calls the stream parked on this segment */
   pending?: PendingToolCall[];
+  /** Prompts the call began with, once messages have been added */
+  promptCount?: number;
   /** Turn count seeded from a resumed envelope (excluded from the tally) */
   resumedFromTurn?: number;
   /** Model-request retries across all turns (exchange envelope) */
@@ -238,6 +241,8 @@ export class StreamLoop {
         log.warn(state.error.detail);
         yield { type: LlmStreamChunkType.Error, error: state.error };
       } else {
+        await this.takeMessages(state, options);
+
         // Build initial request
         let request = this.buildInitialRequest(state, options);
 
@@ -262,6 +267,10 @@ export class StreamLoop {
           if (toolCalls && toolCalls.length > 0 && state.toolkit) {
             yield* this.processToolCalls(toolCalls, state, context);
 
+            if (state.consecutiveToolErrors >= MAX_CONSECUTIVE_TOOL_ERRORS) {
+              break;
+            }
+
             // Park: one or more external tool calls are outstanding. Status
             // stays in_progress and the max-turns check is deliberately
             // skipped — the caller may raise `turns` on resume.
@@ -280,6 +289,8 @@ export class StreamLoop {
               break;
             }
 
+            await this.takeMessages(state, options);
+
             // Rebuild request with updated history for next turn
             request = {
               cache: options.cache,
@@ -288,6 +299,7 @@ export class StreamLoop {
               instructions: options.instructions,
               messages: state.currentInput,
               model: options.model ?? this.adapter.defaultModel,
+              promptCount: state.promptCount,
               providerOptions: options.providerOptions,
               stream: true,
               system: options.system,
@@ -438,12 +450,17 @@ export class StreamLoop {
     resume: LlmResumeOption,
     options: LlmOperateOptions,
   ): StreamLoopState {
-    const { consecutiveToolErrors, history, pending, resultItems } =
-      resolveResume({
-        adapterName: this.adapter.name,
-        model: options.model,
-        resume,
-      });
+    const {
+      consecutiveToolErrors,
+      history,
+      pending,
+      promptCount,
+      resultItems,
+    } = resolveResume({
+      adapterName: this.adapter.name,
+      model: options.model,
+      resume,
+    });
     const { exchange } = resume;
 
     const { formattedFormat, toolkit } = this.buildTooling(options);
@@ -460,6 +477,7 @@ export class StreamLoop {
       initialUsageCount: exchange.response.usage?.length ?? 0,
       maxTurns: maxTurnsFromOptions(options),
       offeredTools: exchange.request.tools,
+      promptCount,
       resumedFromTurn: pending.turn ?? 0,
       retries: exchange.resolution?.retries ?? 0,
       status: LlmResponseStatus.InProgress,
@@ -586,6 +604,14 @@ export class StreamLoop {
     } as LlmOutputMessage);
   }
 
+  /** Add the caller's messages to the turn about to run, and record them */
+  private async takeMessages(
+    state: StreamLoopState,
+    options: ResolvedOperateOptions,
+  ): Promise<void> {
+    state.deltaHistory.push(...(await addMessages(state, options)));
+  }
+
   private createContext(options: LlmOperateOptions): OperateContext {
     return {
       hooks: options.hooks ?? {},
@@ -604,6 +630,7 @@ export class StreamLoop {
       instructions: options.instructions,
       messages: state.currentInput,
       model: options.model ?? this.adapter.defaultModel,
+      promptCount: state.promptCount,
       providerOptions: options.providerOptions,
       stream: true,
       system: options.system,
@@ -1112,6 +1139,9 @@ export class StreamLoop {
         if (state.consecutiveToolErrors >= MAX_CONSECUTIVE_TOOL_ERRORS) {
           const stop = toolErrorsStop(MAX_CONSECUTIVE_TOOL_ERRORS);
           log.warn(stop.detail);
+          state.error = stop;
+          // The exchange settles as incomplete, so nothing is left to resume
+          state.pending = undefined;
           yield {
             type: LlmStreamChunkType.Error,
             error: stop,

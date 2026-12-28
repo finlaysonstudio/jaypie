@@ -36,6 +36,7 @@ import { fileURLToPath } from "url";
 
 import {
   Llm,
+  LlmMessageRole,
   LlmOperateInput,
   LlmOperateResponse,
   LlmResponseErrorReason,
@@ -341,6 +342,11 @@ async function runPlain(llm: Llm): Promise<CapabilityResult> {
 async function runTools(llm: Llm): Promise<CapabilityResult> {
   let toolCalled = false;
   const result = await llm.operate("Roll five six-sided dice.", {
+    // Providers differ on a user message that follows tool results
+    messages: ({ turn }) =>
+      turn === 2
+        ? [{ content: "Also say thanks.", role: LlmMessageRole.User }]
+        : undefined,
     tools: toolkit,
     user: USER,
     hooks: {
