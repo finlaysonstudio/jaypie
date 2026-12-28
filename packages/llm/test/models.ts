@@ -71,9 +71,8 @@ export const CAPABILITIES: readonly Capability[] = [
 // superseded by a first-class name.
 const MATRIX_EXCLUDE = new Set<string>([
   // Retired from Fireworks serverless on 2026-11-07 ("Model not found").
-  // The constants stay, deprecated, so callers get a type hint before a 404.
+  // The constant stays, deprecated, so callers get a type hint before a 404.
   MODEL.FIREWORKS.GPT_OSS,
-  MODEL.FIREWORKS.INKLING,
   MODEL.MYTHOS,
   // Deprecated: Argon routes to Carbon for existing projects and refuses new
   // ones (2026-12-15); the contributor tier left the Meta Model API
@@ -117,11 +116,13 @@ const MATRIX_EXPECT: Record<
   string,
   Partial<Record<Capability, ExpectedOutcome>>
 > = {
-  // DEEPSEEK_FLASH and GLM_FLASH advertise supports_image_input; GLM
-  // (glm-5p3) does not (Fireworks models API, 2026-09-23).
+  // DEEPSEEK_FLASH and GLM_FLASH advertise supports_image_input (Fireworks
+  // models API, 2026-09-23). So do GLM (glm-5p4) and INKLING, which
+  // both passed the image cell live (2026-12-28).
   [MODEL.FIREWORKS.DEEPSEEK_FLASH]: { pdf: "skip" },
-  [MODEL.FIREWORKS.GLM]: { pdf: "skip", image: "skip" },
+  [MODEL.FIREWORKS.GLM]: { pdf: "skip" },
   [MODEL.FIREWORKS.GLM_FLASH]: { pdf: "skip" },
+  [MODEL.FIREWORKS.INKLING]: { pdf: "skip" },
   // KIMI advertised supports_image_input as kimi-k3 (Fireworks models API,
   // 2026-08-02), so it does not skip the image cell. kimi-k3p1-pro, named as
   // of 2026-12-20, is unverified live.
