@@ -115,6 +115,11 @@ export interface OperateRequest {
   format?: JsonObject;
   /** Normalized reasoning effort; adapters translate to provider-native control */
   effort?: LlmEffort;
+  /**
+   * How many user prompts the call began with, set once messages were added
+   * between turns. Instructions stay with the last of them.
+   */
+  promptCount?: number;
   /** Provider-specific options */
   providerOptions?: JsonObject;
   /**
@@ -241,6 +246,8 @@ export interface OperateLoopState {
   maxTurns: number;
   /** Names of every tool offered to the model (exchange envelope) */
   offeredTools?: string[];
+  /** Prompts the call began with, once messages have been added */
+  promptCount?: number;
   /** Response builder instance */
   responseBuilder: ResponseBuilder;
   /** Names of tool calls executed across all turns (report tally) */

@@ -314,18 +314,28 @@ function isPrompt(message: MessageRecord): boolean {
   return !Array.isArray(body) || !body.some(isToolResultPart);
 }
 
+/** User messages that are not tool results, in neutral or provider shape */
+export function countPrompts(messages: unknown[]): number {
+  return (messages as MessageRecord[]).filter(isPrompt).length;
+}
+
 /**
  * Append instructions to the prompt: the last user message that is not a tool
- * result. The position holds across tool turns, and instructions already in
+ * result, or the last the call began with (`promptCount`) when messages were
+ * added between turns. The position holds across tool turns, and instructions already in
  * place are not repeated, so each request only appends to the one before it.
  * Anthropic rejects replayed thinking when earlier content moves.
  */
 export function appendInstructions(
   messages: unknown[],
-  { instructions }: { instructions?: string } = {},
+  {
+    instructions,
+    promptCount,
+  }: { instructions?: string; promptCount?: number } = {},
 ): void {
   if (!instructions) return;
-  const message = [...(messages as MessageRecord[])].reverse().find(isPrompt);
+  const prompts = (messages as MessageRecord[]).filter(isPrompt);
+  const message = prompts[(promptCount || prompts.length) - 1];
   if (!message) return;
 
   const append = (text: string): string =>
@@ -340,6 +350,14 @@ export function appendInstructions(
   if (!Array.isArray(body)) return;
 
   const parts = [...body] as PartRecord[];
+  // Already in place, ahead of a message merged in after it
+  if (
+    parts.some(
+      ({ text }) => typeof text === "string" && text.endsWith(instructions),
+    )
+  ) {
+    return;
+  }
   const index = parts
     .map(({ text }) => typeof text === "string")
     .lastIndexOf(true);

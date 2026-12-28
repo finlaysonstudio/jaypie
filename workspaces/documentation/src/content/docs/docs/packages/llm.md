@@ -65,6 +65,7 @@ const response = await Llm.operate("What is 2+2?", {
 | `format`      | `NaturalSchema \| JSONSchema \| ZodSchema` | Structured output schema                                                      |
 | `incomplete`  | `"return" \| "throw"`                      | A cut-off answer returns the partial (default) or throws `LlmIncompleteError` |
 | `maxTokens`   | `number`                                   | Maximum response tokens                                                       |
+| `messages`    | `LlmTurnMessages`                          | Asked before each turn for messages to add                                    |
 | `model`       | `string`                                   | Model identifier                                                              |
 | `system`      | `string`                                   | System prompt                                                                 |
 | `temperature` | `number`                                   | Response randomness (0-1)                                                     |

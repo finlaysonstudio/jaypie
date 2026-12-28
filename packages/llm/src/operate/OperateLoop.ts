@@ -32,6 +32,7 @@ import {
   repairFormatKeys,
   tallyOperate,
 } from "../util/index.js";
+import { addMessages } from "./addMessages.js";
 import { ProviderAdapter } from "./adapters/ProviderAdapter.interface.js";
 import {
   buildExchangeEnvelope,
@@ -312,6 +313,8 @@ export class OperateLoop {
         },
         async () => {
           if (!preSettled) {
+            await this.takeMessages(state, options);
+
             // Build initial request
             let request = this.buildInitialRequest(state, options);
 
@@ -331,6 +334,8 @@ export class OperateLoop {
                 break;
               }
 
+              await this.takeMessages(state, options);
+
               // Rebuild request with updated history for next turn
               request = {
                 cache: options.cache,
@@ -339,6 +344,7 @@ export class OperateLoop {
                 instructions: options.instructions,
                 messages: state.currentInput,
                 model: modelName,
+                promptCount: state.promptCount,
                 providerOptions: options.providerOptions,
                 stream: this.streamsTransport(),
                 structuredOutputRetry: state.structuredOutputRetry,
@@ -541,11 +547,12 @@ export class OperateLoop {
     resume: LlmResumeOption,
     options: LlmOperateOptions,
   ): OperateLoopState {
-    const { consecutiveToolErrors, history, pending } = resolveResume({
-      adapterName: this.adapter.name,
-      model: options.model,
-      resume,
-    });
+    const { consecutiveToolErrors, history, pending, promptCount } =
+      resolveResume({
+        adapterName: this.adapter.name,
+        model: options.model,
+        resume,
+      });
     const { exchange } = resume;
 
     const { formattedFormat, toolkit } = this.buildTooling(options);
@@ -567,12 +574,23 @@ export class OperateLoop {
       initialUsageCount: exchange.response.usage?.length ?? 0,
       maxTurns: maxTurnsFromOptions(options),
       offeredTools: exchange.request.tools,
+      promptCount,
       responseBuilder,
       resumedFromTurn: pending.turn ?? 0,
       retries: exchange.resolution?.retries ?? 0,
       toolCallNames: [],
       toolkit,
     };
+  }
+
+  /** Add the caller's messages to the turn about to run, and record them */
+  private async takeMessages(
+    state: OperateLoopState,
+    options: ResolvedOperateOptions,
+  ): Promise<void> {
+    for (const message of await addMessages(state, options)) {
+      state.responseBuilder.appendToHistory(message);
+    }
   }
 
   private createContext(options: LlmOperateOptions): OperateContext {
@@ -593,6 +611,7 @@ export class OperateLoop {
       instructions: options.instructions,
       messages: state.currentInput,
       model: options.model ?? this.adapter.defaultModel,
+      promptCount: state.promptCount,
       providerOptions: options.providerOptions,
       stream: this.streamsTransport(),
       system: options.system,

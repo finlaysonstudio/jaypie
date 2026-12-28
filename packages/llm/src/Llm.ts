@@ -9,6 +9,7 @@ import { scopeFallbackOptions } from "./util/scopeFallbackOptions.js";
 import { emulateQuestion, validateQuestions } from "./question/index.js";
 import { emulateOcr, resolveOcrDocument } from "./ocr/index.js";
 import { LlmIncompleteError } from "./errors/LlmError.js";
+import { replayMessages } from "./operate/addMessages.js";
 import { emitExchange } from "./operate/exchange/index.js";
 import {
   ExchangeStore,
@@ -325,6 +326,10 @@ class Llm implements LlmProvider {
       },
     };
 
+    const attemptMessages = resolvedOptions.messages
+      ? replayMessages(resolvedOptions.messages)
+      : undefined;
+
     return runWithFallback<Llm, LlmOperateResponse>({
       attempt: async ({ attempts, config, failFast, instance, provider }) => {
         if (!instance._llm.operate) {
@@ -332,9 +337,10 @@ class Llm implements LlmProvider {
             `Provider ${provider} does not support operate method`,
           );
         }
-        const attemptOptions = failFast
-          ? failFastOptions
-          : optionsWithoutFallback;
+        const attemptOptions = {
+          ...(failFast ? failFastOptions : optionsWithoutFallback),
+          ...(attemptMessages ? { messages: attemptMessages() } : {}),
+        };
         const response = await instance._llm.operate(
           input,
           instance === this

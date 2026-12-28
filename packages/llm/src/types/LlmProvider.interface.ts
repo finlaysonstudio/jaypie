@@ -516,6 +516,12 @@ export type LlmActiveTools = (context: {
   turn: number;
 }) => ToolkitFilter | undefined;
 
+/** Supplies messages to add before a turn is requested */
+export type LlmTurnMessages = (context: {
+  /** The turn about to be requested, from 1 */
+  turn: number;
+}) => LlmInputMessage[] | undefined | Promise<LlmInputMessage[] | undefined>;
+
 export interface LlmOperateOptions {
   /**
    * Limits the tools offered to the model, asked before each turn (from 1).
@@ -646,6 +652,14 @@ export interface LlmOperateOptions {
    */
   incomplete?: LlmIncompleteMode;
   instructions?: string;
+  /**
+   * Adds messages to the running conversation, asked once before each turn
+   * (from 1). Returned messages follow the previous turn's tool results and
+   * join `history` and the exchange envelope; undefined or an empty array adds
+   * nothing. A retry does not ask again, and a fallback model receives what
+   * earlier attempts were given. Not asked after the final answer.
+   */
+  messages?: LlmTurnMessages;
   model?: string;
   /**
    * Provider-specific request fields per model, resolved for every attempt

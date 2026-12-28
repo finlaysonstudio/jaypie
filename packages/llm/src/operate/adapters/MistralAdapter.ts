@@ -197,6 +197,9 @@ type AnnotatedMistralResponse = MistralResponse & {
 
 const STRUCTURED_OUTPUT_TOOL_NAME = "structured_output";
 
+/** Not empty: an assistant message needs content or tool calls */
+const TOOL_RESULT_BRIDGE = " ";
+
 const STRUCTURED_OUTPUT_SCHEMA_NAME = "response";
 
 // Mistral error types and codes, as observed on the wire. These do not match
@@ -472,6 +475,24 @@ function enforceAdditionalPropertiesFalse(schema: JsonObject): void {
   }
 }
 
+/**
+ * Mistral rejects a user message directly after a tool result. Put a blank
+ * assistant message between them.
+ */
+function bridgeToolResults(messages: MistralMessage[]): void {
+  for (let index = messages.length - 1; index > 0; index--) {
+    if (
+      messages[index].role === "user" &&
+      messages[index - 1].role === "tool"
+    ) {
+      messages.splice(index, 0, {
+        content: TOOL_RESULT_BRIDGE,
+        role: "assistant",
+      });
+    }
+  }
+}
+
 //
 //
 // Main
@@ -568,6 +589,7 @@ export class MistralAdapter extends BaseProviderAdapter {
     );
 
     appendInstructions(messages, request);
+    bridgeToolResults(messages);
 
     const mistralRequest: MistralRequest = {
       model: request.model || this.defaultModel,

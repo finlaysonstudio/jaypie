@@ -290,6 +290,22 @@ function extractJson(text: string): JsonObject | undefined {
   return undefined;
 }
 
+/**
+ * Converse requires user and assistant messages to alternate. Join a user
+ * message to the one before it, so text added between turns follows the tool
+ * results in the same message.
+ */
+function mergeUserMessages(messages: BedrockMessage[]): void {
+  for (let index = messages.length - 1; index > 0; index--) {
+    const previous = messages[index - 1];
+    if (messages[index].role !== "user" || previous.role !== "user") continue;
+    messages.splice(index - 1, 2, {
+      ...previous,
+      content: [...previous.content, ...messages[index].content],
+    });
+  }
+}
+
 //
 //
 // Main
@@ -429,6 +445,7 @@ export class BedrockAdapter extends BaseProviderAdapter {
     }
 
     appendInstructions(messages, request);
+    mergeUserMessages(messages);
 
     if (request.format) {
       if (this.useFakeToolForStructuredOutput(model)) {

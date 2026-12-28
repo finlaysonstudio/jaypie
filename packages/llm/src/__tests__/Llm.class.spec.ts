@@ -9,6 +9,7 @@ import {
   LlmTimeoutError,
 } from "../errors/LlmError.js";
 import {
+  LlmMessageRole,
   LlmResponseErrorReason,
   LlmResponseStatus,
 } from "../types/LlmProvider.interface.js";
@@ -280,6 +281,25 @@ describe("Llm Class", () => {
         expect(result.fallbackUsed).toBe(true);
         expect(result.fallbackAttempts).toBe(2);
         expect(result.provider).toBe("anthropic");
+      });
+
+      it("gives the fallback messages the primary already drained", async () => {
+        const queue = [{ content: "Wait", role: LlmMessageRole.User }];
+        openAiOperateMock.mockImplementation(async (_input, { messages }) => {
+          await messages({ turn: 1 });
+          throw new Error("Primary failed");
+        });
+        const llm = new Llm(PROVIDER.OPENAI.NAME, {
+          fallback: [{ provider: PROVIDER.ANTHROPIC.NAME }],
+        });
+
+        await llm.operate("test", { messages: () => queue.splice(0) });
+
+        const [, options] = anthropicOperateMock.mock.calls.at(-1)!;
+        expect(await options.messages({ turn: 1 })).toEqual([
+          { content: "Wait", role: LlmMessageRole.User },
+        ]);
+        expect(await options.messages({ turn: 2 })).toEqual([]);
       });
 
       it("uses fallback model when specified", async () => {
