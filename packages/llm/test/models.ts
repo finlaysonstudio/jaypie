@@ -117,13 +117,12 @@ const MATRIX_EXPECT: Record<
   Partial<Record<Capability, ExpectedOutcome>>
 > = {
   // DEEPSEEK_FLASH and GLM_FLASH advertise supports_image_input (Fireworks
-  // models API, 2026-09-23). So do GLM (glm-5p4), INKLING, and INKLING_MINI
-  // (Fireworks model pages, 2026-12-28).
+  // models API, 2026-09-23). So do GLM (glm-5p4) and INKLING, which
+  // both passed the image cell live (2026-12-28).
   [MODEL.FIREWORKS.DEEPSEEK_FLASH]: { pdf: "skip" },
   [MODEL.FIREWORKS.GLM]: { pdf: "skip" },
   [MODEL.FIREWORKS.GLM_FLASH]: { pdf: "skip" },
   [MODEL.FIREWORKS.INKLING]: { pdf: "skip" },
-  [MODEL.FIREWORKS.INKLING_MINI]: { pdf: "skip" },
   // KIMI advertised supports_image_input as kimi-k3 (Fireworks models API,
   // 2026-08-02), so it does not skip the image cell. kimi-k3p1-pro, named as
   // of 2026-12-20, is unverified live.

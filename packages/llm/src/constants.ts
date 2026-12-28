@@ -64,10 +64,13 @@ export const MODEL = {
      * deployment, or another `MODEL.FIREWORKS.*` id.
      */
     GPT_OSS: "accounts/fireworks/models/gpt-oss-120b",
-    // The original inkling left serverless on 2026-11-07; its successors are
-    // Inkling 2 Small and Mini, named here as of 2026-12-28.
+    // The original inkling left serverless on 2026-11-07; INKLING names its
+    // successor as of 2026-12-28.
     INKLING: "accounts/fireworks/models/inkling-2-small",
-    INKLING_MINI: "accounts/fireworks/models/inkling-2-mini",
+    // Inkling 2 Mini is deliberately absent. inkling-2-mini answers operate()
+    // but not stream() after tool turns: the vault password was missing from
+    // the final answer on 3 of 3 live attempts of the reasoning cell
+    // (2026-12-28). It passed the other cells. Its COST entry is retained.
     KIMI: "accounts/fireworks/models/kimi-k3p1-pro",
     MINIMAX: "accounts/fireworks/models/minimax-m4",
     MINIMAX_FLASH: "accounts/fireworks/models/minimax-m3p1-flash",
@@ -497,6 +500,7 @@ export const COST: Record<string, LlmModelCost> = {
     input: 1.0,
     output: 4.05,
   },
+  // Priced but not in MODEL.FIREWORKS: see the note there.
   "accounts/fireworks/models/inkling-2-mini": {
     cachedInputRead: 0.015,
     input: 0.15,
