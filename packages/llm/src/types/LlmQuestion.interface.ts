@@ -1,5 +1,6 @@
 import { JsonArray, JsonObject, JsonReturn } from "@jaypie/types";
 
+import { type LlmEffort, type LlmEffortMap } from "../constants.js";
 import { type LlmRetryOptions } from "../operate/retry/RetryPolicy.js";
 import type {
   LlmFallbackConfig,
@@ -92,6 +93,12 @@ export type LlmAnswer = LlmChoiceAnswer | LlmNoulAnswer | LlmScoreAnswer;
 export interface LlmQuestionOptions {
   /** Static form only: key for the resolved provider */
   apiKey?: string;
+  /**
+   * Reasoning effort, a single level or a per-model map, resolved per attempt
+   * as in `operate()`. Omitting it leaves the provider default. A provider
+   * that answers natively has no reasoning control and ignores it.
+   */
+  effort?: LlmEffort | LlmEffortMap;
   /** Chain of fallback providers. `false` disables instance-level fallback. */
   fallback?: LlmFallbackConfig[] | false;
   /** Static form only: provider name */

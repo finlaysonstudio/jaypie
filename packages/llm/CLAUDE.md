@@ -160,7 +160,8 @@ five-point relative scale (only the anchored `medium` borrows a provider word).
 Each adapter's `buildRequest` translates it to the provider's native knob via
 `src/util/effort.ts` (OpenAI/Grok/Meta `reasoning.effort`, Anthropic
 `output_config.effort`, Gemini 3/4/Helium `thinkingLevel` (the `gemini-4-*`
-ids reject `MINIMAL`, so `lowest` collapses onto `LOW`; Helium accepts it),
+ids, 3.8 Flash, and 3.1 Pro reject `MINIMAL`, so `lowest` collapses onto `LOW`;
+Helium accepts it),
 Gemini 2.5 `thinkingBudget`,
 OpenRouter `reasoning.effort`, Fireworks `reasoning_effort`), spreading the
 scale across the provider's range.
@@ -176,7 +177,7 @@ against the serving model and adapter name (exact id → `MODEL` catalog key who
 value is exactly the model → provider or alias → `default`), so every request
 and exchange downstream carries one `LlmEffort` (`ResolvedOperateOptions`).
 `LlmFallbackConfig.effort` replaces the call's value for its entry in
-`Llm.operate`. Each adapter's `resolveEffort(effort, { model })` owns its gating
+`Llm.operate` and `Llm.question`. Each adapter's `resolveEffort(effort, { model })` owns its gating
 and returns `{ mapping, native }` (the request fragment `buildRequest` merges);
 the exported `resolveEffort` (`src/util/resolveEffort.ts`) routes the model to
 an adapter and returns that fragment, so the export and the wire request cannot
@@ -656,7 +657,8 @@ probabilities. TypeSafe's System One models answer natively
 `src/question/QuestionEmulator.ts`, which builds a prompt and a JSON Schema
 from the questions, makes one `operate()` call at `temperature: 0` and
 `turns: 1`, and derives choice (argmax), score (probability-weighted level
-index), and confidence from the reported distribution.
+index), and confidence from the reported distribution. `effort` (a level or a
+map) is forwarded to that call; `TypeSafeProvider` ignores it.
 
 ```typescript
 const { answers, emulated } = await Llm.question(ticket, {
@@ -937,9 +939,10 @@ const response = await Llm.operate("Greet the world", {
 
 **Google notes (Gemini models):**
 
-- Format-only requests use native `responseMimeType: "application/json"` + `responseSchema` (OpenAPI 3.0) by default, or `responseJsonSchema` (standard JSON Schema) when `providerOptions.useJsonSchema: true`.
-- Format **and** tools combined: native `responseJsonSchema` + tools is supported on Gemini 3 and 4 and is enabled automatically when the model id matches `^gemini-([34]|helium)` (verified live on `gemini-4-argon` 2026-10-18; Helium is unverified live). Gemini 2.5 (including thinking) and earlier fall back to the `structured_output` fake-tool emulation with a system-prompt nudge.
-- A Gemini 3 model that 400s the combo is cached for the session and transparently retried via the fake-tool path. The error message must mention `responseJsonSchema`/`responseSchema`/`responseMime`/`function_call`/`tools` to trigger the fallback.
+- Tool schemas travel as `parametersJsonSchema` and a tool-less `format` as `responseJsonSchema`. The older `parameters` and `responseSchema` fields take an OpenAPI 3.0 subset and 400 on keywords such as `propertyNames` and `exclusiveMinimum` (#662). `responseJsonSchema` once leaked `items` into array values (#299); 240 live responses across 12 models showed no leak (2026-12-28).
+- Both fields silently ignore part of JSON Schema, so `toGeminiSchema` (`src/providers/google/toGeminiSchema.ts`) rewrites a schema into the equivalent Gemini follows: `const` to a one-value `enum`, exclusive integer bounds to inclusive ones, `allOf` of objects merged, enum-keyed records to named properties, tuples closed. What has no equivalent (`multipleOf`, boolean literals, exclusive bounds on a number, key patterns) is stated in `description`. An `allOf` of several `$ref`s is not merged and stays ignored.
+- Format **and** tools combined always uses the `structured_output` tool emulation with a system-prompt nudge. Gemini 3 and 4 accept `responseJsonSchema` beside tools, but measured live on 2026-12-28 Gemini 3.8 Flash and 3.5 Flash Lite repeated finished calls until the turns ran out, and 3.5 and 3.6 Flash sometimes invented an answer without calling a tool. The emulation answered 180 of 180 runs across six models.
+- A streamed turn often ends with an empty text part after the `structured_output` call, so the adapter looks for the last function call, never the last part. `executeStreamRequest` yields that call as JSON text, as the native path would.
 - Compliance is enforced by the operate loop the same way Fireworks is: a `format` request that completes as prose is first parsed as JSON (fence-stripped), then re-asked on a corrective turn offering **only** the `structured_output` tool (`supportsStructuredOutputRetry`). That turn withholds the caller's tools and does not send the schema natively, so the demanded call is the sole way to answer.
 
 **Models that cannot combine `format` with tools.**

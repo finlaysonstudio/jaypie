@@ -68,7 +68,11 @@ export interface GeminiContent {
 export interface GeminiFunctionDeclaration {
   name: string;
   description: string;
-  parameters: JsonObject;
+  /**
+   * Standard JSON Schema. The sibling `parameters` field takes an OpenAPI 3.0
+   * subset and fails the whole request on any keyword outside it.
+   */
+  parametersJsonSchema: JsonObject;
 }
 
 /**
@@ -95,7 +99,6 @@ export interface GeminiGenerateContentConfig {
   };
   responseMimeType?: string;
   responseJsonSchema?: JsonObject;
-  responseSchema?: JsonObject;
   thinkingConfig?: {
     thinkingLevel?: string;
     thinkingBudget?: number;

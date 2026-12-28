@@ -207,7 +207,7 @@ const response = await Llm.operate("What's the weather in NYC?", {
 });
 ```
 
-`parameters` is JSON Schema; `z.toJSONSchema(...)` output works directly. Each provider receives a schema it accepts: Google converts tool parameters (and the `structured_output` tool) to Gemini's OpenAPI 3.0 subset, stripping `$schema`, `$defs`, `$ref`, `additionalProperties`, and `const` at every depth. Literal (`const`) and `$ref` constraints do not reach Gemini; spell them out in `description` or `enum` when they matter.
+`parameters` is JSON Schema; `z.toJSONSchema(...)` output works directly. Each provider receives a schema it accepts. Gemini ignores or rejects some JSON Schema keywords, so tool and `format` schemas are rewritten into equivalents it follows: `z.literal()`, `z.record()`, `z.tuple()`, `z.intersection()` of objects, discriminated unions, and `.positive()` all work. `.multipleOf()` and boolean literals are passed as description text.
 
 ### Built-in Tools
 
@@ -546,6 +546,21 @@ no conversation. Question ids are the caller's and never reach the model.
 TypeSafe's limits are enforced on every provider at the entry point, so a
 question that validates works anywhere in a chain; a violation throws
 `BadRequestError` naming the question id.
+
+### Effort
+
+`effort` sets the reasoning level for emulated answers, as a single level or a
+[per-model map](#per-model-effort). It resolves per attempt as in `operate()`,
+and a fallback entry's own `effort` replaces it. System One models have no
+reasoning control and ignore it.
+
+```typescript
+await Llm.question(ticket, {
+  effort: "low",
+  model: [LLM.MODEL.JEV, LLM.MODEL.HAIKU],
+  questions,
+});
+```
 
 ### Response
 
@@ -1272,8 +1287,9 @@ erroring):
 - **Anthropic** — only Claude 4.5+ / 5 models (`output_config.effort`); merges
   alongside a structured-output `format` config.
 - **Google** — `thinkingLevel` for Gemini 3.x, 4, and Helium, `thinkingBudget`
-  for Gemini 2.5; other models get nothing. The `gemini-4-*` ids reject
-  `MINIMAL`, so `lowest` collapses onto `LOW` there; Helium accepts it.
+  for Gemini 2.5; other models get nothing. The `gemini-4-*` ids,
+  3.8 Flash, and 3.1 Pro reject `MINIMAL`, so `lowest` collapses onto `LOW`
+  there; Helium accepts it.
   `highest` sends `XHIGH` on Neon, Hydrogen, and Helium, `HIGH` elsewhere.
 - **xAI** — grok-4.3 onward and any `*-reasoning` id; bare grok-4 and
   `*-non-reasoning` are skipped. `highest` sends `xhigh` from grok-4.6.

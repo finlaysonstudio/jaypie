@@ -520,11 +520,28 @@ describe("GoogleAdapter effort", () => {
     expect(result.config?.thinkingConfig).toEqual({ thinkingLevel: "HIGH" });
   });
 
-  it("sets thinkingLevel for Gemini 4 without MINIMAL", () => {
-    const result = googleAdapter.buildRequest(
-      requestFor("gemini-4-argon", { effort: EFFORT.LOWEST }),
-    );
-    expect(result.config?.thinkingConfig).toEqual({ thinkingLevel: "LOW" });
+  it("sends LOW at lowest to models that reject MINIMAL", () => {
+    for (const model of [
+      "gemini-3.1-pro-preview",
+      "gemini-3.8-flash",
+      "gemini-4-argon",
+    ]) {
+      const result = googleAdapter.buildRequest(
+        requestFor(model, { effort: EFFORT.LOWEST }),
+      );
+      expect(result.config?.thinkingConfig).toEqual({ thinkingLevel: "LOW" });
+    }
+  });
+
+  it("sends MINIMAL at lowest to Gemini 3.x models that accept it", () => {
+    for (const model of ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]) {
+      const result = googleAdapter.buildRequest(
+        requestFor(model, { effort: EFFORT.LOWEST }),
+      );
+      expect(result.config?.thinkingConfig).toEqual({
+        thinkingLevel: "MINIMAL",
+      });
+    }
   });
 
   it("sets thinkingLevel for Gemini Helium, which carries no 4 in its id", () => {

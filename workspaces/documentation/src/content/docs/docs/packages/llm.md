@@ -164,7 +164,7 @@ const response = await llm.operate(input, {
 
 ### Effort in a Chain
 
-`effort` accepts a per-model map so each attempt (primary, fallback, linger pass) runs at its own level. The first match wins: exact model id, a `MODEL` catalog key whose value is exactly the model (`sol`, `gemini_flash`), the provider (`openai`, `anthropic`, `google`, or the alias `gemini`), then `default`. No match leaves the provider default. An entry's own `effort` replaces the call's.
+`effort` accepts a per-model map so each attempt (primary, fallback, linger pass) runs at its own level. The first match wins: exact model id, a `MODEL` catalog key whose value is exactly the model (`sol`, `gemini_flash`), the provider (`openai`, `anthropic`, `google`, or the alias `gemini`), then `default`. No match leaves the provider default. An entry's own `effort` replaces the call's. `operate` and `question` share this behavior; a System One model (Jev) ignores `effort`.
 
 ```typescript
 const response = await llm.operate(input, {
@@ -291,7 +291,7 @@ const toolkit = new Toolkit([
 ]);
 ```
 
-Google converts tool parameters to Gemini's OpenAPI 3.0 subset, stripping `$schema`, `$defs`, `$ref`, `additionalProperties`, and `const` at every depth. Literal and `$ref` constraints do not reach Gemini; spell them out in `description` or `enum` when they matter.
+Gemini ignores or rejects some JSON Schema keywords, so tool and `format` schemas are rewritten into equivalents it follows: `z.literal()`, `z.record()`, `z.tuple()`, `z.intersection()` of objects, discriminated unions, and `.positive()` all work. `.multipleOf()` and boolean literals are passed as description text.
 
 ### Read-Only Tools
 

@@ -203,6 +203,30 @@ describe("Llm.question", () => {
       });
       expect(typeSafeQuestionMock.mock.calls[1][1].retry).toEqual(retry);
     });
+
+    it("Carries an effort map to every attempt for the loop to resolve", async () => {
+      anthropicOperateMock.mockRejectedValue(new Error("Anthropic is down"));
+      const effort = { anthropic: "high", default: "low" } as const;
+      await Llm.question("Charged twice", {
+        effort,
+        model: ["claude-haiku-4-5", "gpt-5.6-luna"],
+        questions: QUESTIONS,
+      });
+      expect(anthropicOperateMock.mock.calls[0][1].effort).toEqual(effort);
+      expect(openAiOperateMock.mock.calls[0][1].effort).toEqual(effort);
+    });
+
+    it("Lets a chain entry replace the call effort", async () => {
+      anthropicOperateMock.mockRejectedValue(new Error("Anthropic is down"));
+      await Llm.question("Charged twice", {
+        effort: "high",
+        fallback: [{ effort: "lowest", provider: PROVIDER.OPENAI.NAME }],
+        model: "claude-haiku-4-5",
+        questions: QUESTIONS,
+      });
+      expect(anthropicOperateMock.mock.calls[0][1].effort).toBe("high");
+      expect(openAiOperateMock.mock.calls[0][1].effort).toBe("lowest");
+    });
   });
 
   describe("Error Conditions", () => {

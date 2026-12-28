@@ -297,6 +297,7 @@ export async function emulateQuestion({
   }
   const { questions } = options;
   const response = await provider.operate(renderState(state), {
+    effort: options.effort,
     fallback: false,
     format: buildQuestionFormat(questions),
     placeholders: { input: false, system: false },

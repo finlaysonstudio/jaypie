@@ -193,6 +193,43 @@ describe("Caller AbortSignal (Issue #472)", () => {
       expect(adapter.executeRequest).toHaveBeenCalledOnce();
     });
 
+    it("rejects with LlmAbortError when the adapter swallows the abort", async () => {
+      // Arrange — adapters resolve undefined once their signal aborts (#662)
+      const controller = new AbortController();
+      adapter.executeRequest = vi.fn(
+        (_client: unknown, _request: unknown, signal?: AbortSignal) => {
+          controller.abort("client disconnected");
+          return whenAborted(signal).catch(() => undefined);
+        },
+      );
+      const loop = new OperateLoop(operateConfig(adapter));
+      // Act
+      const error = await loop
+        .execute("Hello", { signal: controller.signal })
+        .catch((thrown) => thrown);
+      // Assert
+      expect(error).toBeInstanceOf(LlmAbortError);
+      expect(error.message).toContain("client disconnected");
+      expect(adapter.executeRequest).toHaveBeenCalledOnce();
+      expect(adapter.parseResponse).not.toHaveBeenCalled();
+    });
+
+    it("keeps a response that completed as the caller aborted", async () => {
+      // Arrange
+      const controller = new AbortController();
+      adapter.executeRequest = vi.fn(() => {
+        controller.abort();
+        return Promise.resolve({ content: [{ text: "Hi", type: "text" }] });
+      });
+      const loop = new OperateLoop(operateConfig(adapter));
+      // Act
+      const response = await loop.execute("Hello", {
+        signal: controller.signal,
+      });
+      // Assert
+      expect(response.content).toBe("Hello!");
+    });
+
     it("settles the exchange when the caller aborts", async () => {
       // Arrange
       const controller = new AbortController();

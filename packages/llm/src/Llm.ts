@@ -520,10 +520,17 @@ class Llm implements LlmProvider {
     };
 
     return runWithFallback<Llm, LlmQuestionResponse>({
-      attempt: async ({ attempts, failFast, instance, provider }) => {
+      attempt: async ({ attempts, config, failFast, instance, provider }) => {
         const base = failFast ? failFastOptions : optionsWithoutFallback;
         const attemptOptions =
-          instance === this ? base : { ...base, model: undefined };
+          instance === this
+            ? base
+            : {
+                ...base,
+                // A chain entry's own effort replaces the call's
+                effort: config?.effort ?? base.effort,
+                model: undefined,
+              };
         const response = instance._llm.question
           ? await instance._llm.question(state, attemptOptions)
           : await emulateQuestion({

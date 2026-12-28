@@ -279,6 +279,21 @@ describe("emulateQuestion", () => {
     });
   });
 
+  describe("Features", () => {
+    it("Forwards effort to operate", async () => {
+      const provider = mockProvider(CONTENT);
+      const effort = { anthropic: "high", default: "low" } as const;
+      await emulateQuestion({
+        options: { effort, questions: QUESTIONS },
+        provider,
+        providerName: "_MOCK_PROVIDER",
+        state: "Charged twice",
+      });
+      const [, options] = (provider.operate as any).mock.calls[0];
+      expect(options.effort).toEqual(effort);
+    });
+  });
+
   describe("Error Conditions", () => {
     it("Throws when the provider cannot operate", async () => {
       await expect(
