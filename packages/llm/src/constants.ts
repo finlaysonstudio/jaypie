@@ -56,7 +56,7 @@ export const MODEL = {
     // the 1214 checkpoint as of 2026-12-20; no V4.1 Pro is on serverless.
     DEEPSEEK: "accounts/fireworks/models/deepseek-v4p1-flash-1214",
     DEEPSEEK_FLASH: "accounts/fireworks/models/deepseek-v4p1-flash-1214",
-    GLM: "accounts/fireworks/models/glm-5p3",
+    GLM: "accounts/fireworks/models/glm-5p4",
     GLM_FLASH: "accounts/fireworks/models/glm-5p3-flash",
     /**
      * @deprecated Fireworks retired gpt-oss-120b from serverless on
@@ -64,11 +64,10 @@ export const MODEL = {
      * deployment, or another `MODEL.FIREWORKS.*` id.
      */
     GPT_OSS: "accounts/fireworks/models/gpt-oss-120b",
-    /**
-     * @deprecated Fireworks retired inkling from serverless on 2026-11-07;
-     * requests return "Model not found". Use another `MODEL.FIREWORKS.*` id.
-     */
-    INKLING: "accounts/fireworks/models/inkling",
+    // The original inkling left serverless on 2026-11-07; its successors are
+    // Inkling 2 Small and Mini, named here as of 2026-12-28.
+    INKLING: "accounts/fireworks/models/inkling-2-small",
+    INKLING_MINI: "accounts/fireworks/models/inkling-2-mini",
     KIMI: "accounts/fireworks/models/kimi-k3p1-pro",
     MINIMAX: "accounts/fireworks/models/minimax-m4",
     MINIMAX_FLASH: "accounts/fireworks/models/minimax-m3p1-flash",
@@ -470,6 +469,7 @@ export const COST: Record<string, LlmModelCost> = {
     input: 1.4,
     output: 4.4,
   },
+  // Superseded by glm-5p4 on 2026-12-28; still on serverless.
   "accounts/fireworks/models/glm-5p3": {
     cachedInputRead: 0.26,
     input: 1.4,
@@ -480,15 +480,32 @@ export const COST: Record<string, LlmModelCost> = {
     input: 0.15,
     output: 0.5,
   },
+  "accounts/fireworks/models/glm-5p4": {
+    cachedInputRead: 0.26,
+    input: 1.4,
+    output: 4.4,
+  },
   "accounts/fireworks/models/gpt-oss-120b": {
     cachedInputRead: 0.015,
     input: 0.15,
     output: 0.6,
   },
+  // Retired from serverless 2026-11-07; priced per policy so historical tallies
+  // still resolve.
   "accounts/fireworks/models/inkling": {
     cachedInputRead: 0.17,
     input: 1.0,
     output: 4.05,
+  },
+  "accounts/fireworks/models/inkling-2-mini": {
+    cachedInputRead: 0.015,
+    input: 0.15,
+    output: 0.5,
+  },
+  "accounts/fireworks/models/inkling-2-small": {
+    cachedInputRead: 0.03,
+    input: 0.3,
+    output: 1.0,
   },
   // Superseded by kimi-k3 on 2026-08-02; priced here so historic usage stays
   // replayable.
@@ -519,10 +536,16 @@ export const COST: Record<string, LlmModelCost> = {
     input: 0.3,
     output: 1.2,
   },
-  // Fireworks publishes no cached-input rate for M3.1 Flash or M4
-  // (2026-12-20), so cache reads bill at input until one is listed.
-  "accounts/fireworks/models/minimax-m3p1-flash": { input: 0.15, output: 0.6 },
-  "accounts/fireworks/models/minimax-m4": { input: 0.8, output: 3.1 },
+  "accounts/fireworks/models/minimax-m3p1-flash": {
+    cachedInputRead: 0.015,
+    input: 0.15,
+    output: 0.6,
+  },
+  "accounts/fireworks/models/minimax-m4": {
+    cachedInputRead: 0.05,
+    input: 0.8,
+    output: 3.1,
+  },
   // Never cataloged; priced so a caller passing the literal id can still cost
   // it. See the note in MODEL.FIREWORKS for why it is absent.
   "accounts/fireworks/models/muse-glimmer-30b": {
