@@ -251,8 +251,8 @@ export function toGeminiThinkingLevel(
     xhigh = false,
   }: { minimal?: boolean; xhigh?: boolean } = {},
 ): LlmEffortMapping {
-  // Gemini 4 rejects MINIMAL with a 400 (verified 2026-10-18 on
-  // gemini-4-argon), so `lowest` collapses onto LOW there.
+  // Gemini 4, 3.8 Flash, and 3.1 Pro reject MINIMAL with a 400 (verified
+  // 2026-12-28), so `lowest` collapses onto LOW there.
   if (!minimal && effort === EFFORT.LOWEST) {
     return { known: true, papered: true, value: "LOW" };
   }

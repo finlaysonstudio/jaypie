@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { GoogleAdapter, googleAdapter } from "../GoogleAdapter.js";
 import { PROVIDER } from "../../../constants.js";
+import { toGeminiSchema } from "../../../providers/google/toGeminiSchema.js";
 import { Toolkit } from "../../../tools/Toolkit.class.js";
 import { ErrorCategory, OperateRequest } from "../../types.js";
 import {
@@ -125,211 +126,73 @@ describe("GoogleAdapter", () => {
         );
       });
 
-      it("includes format as responseSchema (OpenAPI 3.0) by default", () => {
-        const request: OperateRequest = {
-          model: PROVIDER.GOOGLE.MODEL.SMALL,
-          messages: [],
-          format: { type: "object", properties: { name: { type: "string" } } },
-        };
-
-        const result = googleAdapter.buildRequest(request);
-
-        expect(result.config?.responseMimeType).toBe("application/json");
-        expect(result.config?.responseSchema).toEqual({
-          type: "object",
-          properties: { name: { type: "string" } },
-        });
-        expect(result.config?.responseJsonSchema).toBeUndefined();
-      });
-
-      it("uses responseJsonSchema when providerOptions.useJsonSchema is true", () => {
-        const request: OperateRequest = {
-          model: PROVIDER.GOOGLE.MODEL.SMALL,
-          messages: [],
-          format: { type: "object", properties: { name: { type: "string" } } },
-          providerOptions: { useJsonSchema: true },
-        };
-
-        const result = googleAdapter.buildRequest(request);
-
-        expect(result.config?.responseMimeType).toBe("application/json");
-        expect(result.config?.responseJsonSchema).toEqual({
-          type: "object",
-          properties: { name: { type: "string" } },
-        });
-        expect(result.config?.responseSchema).toBeUndefined();
-      });
-
-      it("emits responseJsonSchema with tools on Gemini 3 (native combo)", () => {
-        const adapter = new GoogleAdapter();
-        const schema = {
-          type: "object",
-          properties: { name: { type: "string" } },
-        };
-        const request: OperateRequest = {
-          model: "gemini-3.1-pro-preview",
-          messages: [],
-          format: schema,
-          tools: [
-            {
-              name: "search",
-              description: "Search",
-              parameters: { type: "object" },
-            },
-          ],
-        };
-
-        const result = adapter.buildRequest(request);
-
-        expect(result.config?.responseMimeType).toBe("application/json");
-        expect(result.config?.responseJsonSchema).toEqual(schema);
-        expect(result.config?.tools).toHaveLength(1);
-        const declarations = result.config?.tools?.[0].functionDeclarations;
-        expect(declarations).toHaveLength(1);
-        expect(declarations?.[0].name).toBe("search");
-        // No fake structured_output tool, no nudge in systemInstruction
-        expect(declarations?.some((d) => d.name === "structured_output")).toBe(
-          false,
-        );
-        expect(result.config?.systemInstruction).toBeUndefined();
-      });
-
-      it("falls back to fake tool on Gemini 2.5 when format+tools combined", () => {
-        const adapter = new GoogleAdapter();
-        const schema = {
-          type: "object",
-          properties: { name: { type: "string" } },
-        };
-        const request: OperateRequest = {
-          model: "gemini-2.5-flash",
-          messages: [],
-          format: schema,
-          tools: [
-            {
-              name: "search",
-              description: "Search",
-              parameters: { type: "object" },
-            },
-          ],
-        };
-
-        const result = adapter.buildRequest(request);
-
-        // Native fields are NOT set (fake-tool path)
-        expect(result.config?.responseJsonSchema).toBeUndefined();
-        expect(result.config?.responseSchema).toBeUndefined();
-        expect(result.config?.responseMimeType).toBeUndefined();
-        // Fake tool was injected
-        const declarations = result.config?.tools?.[0].functionDeclarations;
-        expect(declarations).toHaveLength(2);
-        expect(declarations?.some((d) => d.name === "structured_output")).toBe(
-          true,
-        );
-        // System instruction nudge added
-        expect(result.config?.systemInstruction).toContain("structured_output");
-      });
-
-      it("uses fake tool when Gemini 3 model is cached as combo-unsupported", () => {
-        const adapter = new GoogleAdapter();
-        adapter.rememberModelRejectsStructuredOutputCombo(
-          "gemini-3.1-pro-preview",
-        );
-        const schema = {
-          type: "object",
-          properties: { name: { type: "string" } },
-        };
-        const request: OperateRequest = {
-          model: "gemini-3.1-pro-preview",
-          messages: [],
-          format: schema,
-          tools: [
-            {
-              name: "search",
-              description: "Search",
-              parameters: { type: "object" },
-            },
-          ],
-        };
-
-        const result = adapter.buildRequest(request);
-
-        expect(result.config?.responseJsonSchema).toBeUndefined();
-        const declarations = result.config?.tools?.[0].functionDeclarations;
-        expect(declarations?.some((d) => d.name === "structured_output")).toBe(
-          true,
-        );
-      });
-
-      it("strips $schema and additionalProperties from responseSchema", () => {
-        const request: OperateRequest = {
-          model: PROVIDER.GOOGLE.MODEL.SMALL,
-          messages: [],
+      it("sends format as responseJsonSchema in the form Gemini follows", () => {
+        const result = googleAdapter.buildRequest({
           format: {
-            $schema: "https://json-schema.org/draft/2020-12/schema",
-            type: "object",
-            properties: { name: { type: "string" } },
-            additionalProperties: false,
-          },
-        };
-
-        const result = googleAdapter.buildRequest(request);
-
-        expect(result.config?.responseSchema).toEqual({
-          type: "object",
-          properties: { name: { type: "string" } },
-        });
-        expect((result.config?.responseSchema as any)?.$schema).toBeUndefined();
-        expect(
-          (result.config?.responseSchema as any)?.additionalProperties,
-        ).toBeUndefined();
-      });
-
-      it("strips additionalProperties inside anyOf branches (issue #450)", () => {
-        const request: OperateRequest = {
-          model: PROVIDER.GOOGLE.MODEL.SMALL,
-          messages: [],
-          format: {
-            $schema: "https://json-schema.org/draft/2020-12/schema",
-            type: "object",
             properties: {
-              totals: {
-                anyOf: [
-                  {
-                    type: "object",
-                    properties: { amount: { type: "number" } },
-                    required: ["amount"],
-                    additionalProperties: false,
-                  },
-                  { type: "null" },
-                ],
+              kind: { const: "page", type: "string" },
+              labels: {
+                additionalProperties: { type: "string" },
+                propertyNames: { type: "string" },
+                type: "object",
               },
             },
-            required: ["totals"],
-            additionalProperties: false,
+            type: "object",
           },
-        };
-
-        const result = googleAdapter.buildRequest(request);
-
-        expect(result.config?.responseSchema).toEqual({
-          type: "object",
-          properties: {
-            totals: {
-              anyOf: [
-                {
-                  type: "object",
-                  properties: { amount: { type: "number" } },
-                  required: ["amount"],
-                },
-                { type: "null" },
-              ],
-            },
-          },
-          required: ["totals"],
+          messages: [],
+          model: PROVIDER.GOOGLE.DEFAULT,
         });
-        expect(JSON.stringify(result.config?.responseSchema)).not.toContain(
-          "additionalProperties",
-        );
+
+        expect(result.config?.responseMimeType).toBe("application/json");
+        expect(result.config?.responseJsonSchema).toMatchObject({
+          properties: {
+            kind: { enum: ["page"] },
+            labels: { additionalProperties: { type: "string" } },
+          },
+        });
+        expect(result.config).not.toHaveProperty("responseSchema");
+      });
+
+      it("combines format and tools through the structured_output tool on every model", () => {
+        for (const model of [
+          "gemini-2.5-flash",
+          "gemini-3.8-flash",
+          "gemini-4-carbon",
+          "gemini-helium",
+        ]) {
+          const result = new GoogleAdapter().buildRequest({
+            format: { properties: { a: { type: "string" } }, type: "object" },
+            messages: [],
+            model,
+            tools: [
+              {
+                description: "Search",
+                name: "search",
+                parameters: { type: "object" },
+              },
+            ],
+          });
+
+          expect(result.config).not.toHaveProperty("responseJsonSchema");
+          expect(
+            result.config?.tools?.[0].functionDeclarations?.map((d) => d.name),
+          ).toEqual(["search", "structured_output"]);
+          expect(result.config?.systemInstruction).toContain(
+            "structured_output",
+          );
+        }
+      });
+
+      it("keeps the retired useJsonSchema option off the wire", () => {
+        const result = googleAdapter.buildRequest({
+          format: { properties: { name: { type: "string" } }, type: "object" },
+          messages: [],
+          model: PROVIDER.GOOGLE.DEFAULT,
+          providerOptions: { topK: 3, useJsonSchema: true },
+        });
+
+        expect(result.config).not.toHaveProperty("useJsonSchema");
+        expect(result.config?.topK).toBe(3);
       });
 
       describe("maxOutputTokens resolution (issue #402)", () => {
@@ -847,6 +710,29 @@ describe("GoogleAdapter", () => {
     });
 
     describe("extractStructuredOutput", () => {
+      it("finds the call when an empty text part follows it", () => {
+        const response = {
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    functionCall: { args: { a: 1 }, name: "structured_output" },
+                  },
+                  { text: "" },
+                ],
+                role: "model",
+              },
+            },
+          ],
+        };
+
+        expect(googleAdapter.hasStructuredOutput(response)).toBe(true);
+        expect(googleAdapter.extractStructuredOutput(response)).toEqual({
+          a: 1,
+        });
+      });
+
       it("extracts structured output from response", () => {
         const response = {
           candidates: [
@@ -1109,6 +995,53 @@ describe("GoogleAdapter", () => {
     });
 
     describe("executeStreamRequest", () => {
+      async function streamParts(parts: unknown[]) {
+        const client = {
+          models: {
+            generateContentStream: vi.fn().mockResolvedValue(
+              (async function* () {
+                yield { candidates: [{ content: { parts, role: "model" } }] };
+              })(),
+            ),
+          },
+        };
+        const chunks = [];
+        for await (const chunk of googleAdapter.executeStreamRequest(client, {
+          contents: [],
+          model: "gemini-3.8-flash",
+        })) {
+          chunks.push(chunk);
+        }
+        return chunks;
+      }
+      const ANSWER = {
+        functionCall: { args: { hits: 3 }, name: "structured_output" },
+      };
+
+      it("yields a structured_output call as the JSON answer", async () => {
+        const chunks = await streamParts([ANSWER, { text: "" }]);
+
+        expect(chunks).toHaveLength(2);
+        expect(chunks[0]).toEqual({
+          content: '{"hits":3}',
+          type: LlmStreamChunkType.Text,
+        });
+        expect(chunks[1]).not.toHaveProperty("nativeTurn");
+      });
+
+      it("drops a structured_output call made beside another tool", async () => {
+        const chunks = await streamParts([
+          { functionCall: { args: {}, id: "call_1", name: "search" } },
+          ANSWER,
+        ]);
+
+        expect(chunks.map(({ type }) => type)).toEqual([
+          LlmStreamChunkType.ToolCall,
+          LlmStreamChunkType.Done,
+        ]);
+        expect(JSON.stringify(chunks)).not.toContain("structured_output");
+      });
+
       it("forwards the signal to the client", async () => {
         const controller = new AbortController();
         const mockGenerateContentStream = vi
@@ -1398,110 +1331,7 @@ describe("GoogleAdapter", () => {
     });
   });
 
-  describe("Structured-output combo fallback", () => {
-    it("retries with fake tool when Gemini 3 model rejects native combo", async () => {
-      const adapter = new GoogleAdapter();
-      const schema = {
-        type: "object",
-        properties: { name: { type: "string" } },
-      };
-      const error = Object.assign(
-        new Error("responseJsonSchema is not supported with tools"),
-        { status: 400 },
-      );
-      const successResponse = {
-        candidates: [
-          {
-            content: {
-              role: "model" as const,
-              parts: [
-                {
-                  functionCall: {
-                    name: "structured_output",
-                    args: { name: "Jane" },
-                  },
-                },
-              ],
-            },
-            finishReason: "STOP",
-          },
-        ],
-        usageMetadata: {
-          promptTokenCount: 5,
-          candidatesTokenCount: 5,
-          totalTokenCount: 10,
-        },
-      };
-      const mockGenerateContent = vi
-        .fn()
-        .mockRejectedValueOnce(error)
-        .mockResolvedValueOnce(successResponse);
-      const mockClient = {
-        models: { generateContent: mockGenerateContent },
-      };
-      const request: OperateRequest = {
-        model: "gemini-3.1-pro-preview",
-        messages: [],
-        format: schema,
-        tools: [
-          {
-            name: "search",
-            description: "Search",
-            parameters: { type: "object" },
-          },
-        ],
-      };
-
-      const built = adapter.buildRequest(request);
-      expect(built.config?.responseJsonSchema).toBeDefined();
-
-      const result = await adapter.executeRequest(mockClient, built);
-
-      expect(mockGenerateContent).toHaveBeenCalledTimes(2);
-      const fallbackConfig = mockGenerateContent.mock.calls[1][0].config;
-      expect(fallbackConfig.responseJsonSchema).toBeUndefined();
-      expect(fallbackConfig.responseMimeType).toBeUndefined();
-      const declarations = fallbackConfig.tools?.[0].functionDeclarations;
-      expect(
-        declarations?.some(
-          (d: { name: string }) => d.name === "structured_output",
-        ),
-      ).toBe(true);
-      expect(fallbackConfig.systemInstruction).toContain("structured_output");
-      expect(result).toBe(successResponse);
-    });
-
-    it("caches the model so subsequent calls use the fake tool up-front", () => {
-      const adapter = new GoogleAdapter();
-      adapter.rememberModelRejectsStructuredOutputCombo(
-        "gemini-3.1-pro-preview",
-      );
-      const schema = {
-        type: "object",
-        properties: { name: { type: "string" } },
-      };
-      const request: OperateRequest = {
-        model: "gemini-3.1-pro-preview",
-        messages: [],
-        format: schema,
-        tools: [
-          {
-            name: "search",
-            description: "Search",
-            parameters: { type: "object" },
-          },
-        ],
-      };
-
-      const built = adapter.buildRequest(request);
-
-      expect(built.config?.responseJsonSchema).toBeUndefined();
-      const declarations = built.config?.tools?.[0].functionDeclarations;
-      expect(declarations?.some((d) => d.name === "structured_output")).toBe(
-        true,
-      );
-    });
-
+  describe("Structured output with tools", () => {
     describe("Corrective structured-output retry turn (issue #440)", () => {
       it("opts in to the corrective retry", () => {
         const adapter = new GoogleAdapter();
@@ -1533,7 +1363,10 @@ describe("GoogleAdapter", () => {
         const declarations = built.config?.tools?.[0].functionDeclarations;
         expect(declarations).toHaveLength(1);
         expect(declarations?.[0].name).toBe("structured_output");
-        expect(declarations?.[0].parameters).toEqual(schema);
+        expect(declarations?.[0].parametersJsonSchema).toEqual(schema);
+        expect(built.config?.toolConfig).toEqual({
+          functionCallingConfig: { mode: "ANY" },
+        });
       });
 
       it("does not also send the schema natively on a retry turn", () => {
@@ -1552,36 +1385,9 @@ describe("GoogleAdapter", () => {
         const built = adapter.buildRequest(request);
 
         expect(built.config?.responseJsonSchema).toBeUndefined();
-        expect(built.config?.responseSchema).toBeUndefined();
+        expect(built.config).not.toHaveProperty("responseSchema");
         const declarations = built.config?.tools?.[0].functionDeclarations;
         expect(declarations?.[0].name).toBe("structured_output");
-      });
-
-      it("leaves the ordinary Gemini 3 native combo untouched", () => {
-        const adapter = new GoogleAdapter();
-        const schema = {
-          type: "object",
-          properties: { name: { type: "string" } },
-        };
-        const request: OperateRequest = {
-          model: "gemini-3.6-flash",
-          messages: [],
-          format: schema,
-          tools: [
-            {
-              name: "roll",
-              description: "Roll dice",
-              parameters: { type: "object" },
-            },
-          ],
-        };
-
-        const built = adapter.buildRequest(request);
-
-        expect(built.config?.responseJsonSchema).toBe(schema);
-        const declarations = built.config?.tools?.[0].functionDeclarations;
-        expect(declarations).toHaveLength(1);
-        expect(declarations?.[0].name).toBe("roll");
       });
     });
 
@@ -1620,160 +1426,97 @@ describe("GoogleAdapter", () => {
     });
   });
 
-  describe("Tool schema sanitization", () => {
-    // Shape Zod's z.toJSONSchema emits: $schema, additionalProperties at every
-    // object level, const for literals, and anyOf branches for nullables
-    const ZOD_PARAMETERS = {
+  describe("formatOutputSchema", () => {
+    it("keeps every keyword of the schema", () => {
+      const schema = {
+        additionalProperties: false,
+        properties: {
+          count: { exclusiveMinimum: 0, type: "integer" },
+          kind: { const: "page", type: "string" },
+          labels: { additionalProperties: { type: "string" }, type: "object" },
+        },
+        type: "object",
+      };
+
+      expect(new GoogleAdapter().formatOutputSchema(schema)).toEqual(schema);
+    });
+  });
+
+  describe("Tool schemas", () => {
+    // Keywords Gemini's OpenAPI `parameters` field rejects and its
+    // `parametersJsonSchema` field accepts (issues #593, #662)
+    const PARAMETERS = {
+      $defs: {
+        Tag: { properties: { id: { type: "string" } }, type: "object" },
+      },
       $schema: "https://json-schema.org/draft/2020-12/schema",
       additionalProperties: false,
       properties: {
+        count: { exclusiveMinimum: 0, type: "integer" },
         kind: { const: "search", type: "string" },
-        filters: {
-          additionalProperties: false,
-          properties: { tag: { type: "string" } },
+        labels: {
+          additionalProperties: { type: "string" },
+          propertyNames: { type: "string" },
           type: "object",
         },
-        notes: {
-          anyOf: [
-            {
-              additionalProperties: false,
-              properties: { text: { type: "string" } },
-              type: "object",
-            },
-            { type: "null" },
-          ],
-        },
-        results: {
-          items: {
-            additionalProperties: false,
-            properties: { id: { type: "string" } },
-            type: "object",
-          },
-          type: "array",
-        },
+        note: { type: ["string", "null"] },
+        tag: { $ref: "#/$defs/Tag" },
       },
       required: ["kind"],
       type: "object",
     };
-    const UNSUPPORTED_KEYWORDS = [
-      "$defs",
-      "$ref",
-      "$schema",
-      "additionalProperties",
-      "const",
-    ];
+    const TOOL = {
+      description: "Search",
+      name: "search",
+      parameters: PARAMETERS,
+    };
 
-    function findUnsupportedKeywords(value: unknown): string[] {
-      if (Array.isArray(value)) return value.flatMap(findUnsupportedKeywords);
-      if (typeof value !== "object" || value === null) return [];
-      return Object.entries(value).flatMap(([key, child]) => [
-        ...(UNSUPPORTED_KEYWORDS.includes(key) ? [key] : []),
-        ...findUnsupportedKeywords(child),
-      ]);
-    }
-
-    it("sanitizes user tool parameters", () => {
-      const adapter = new GoogleAdapter();
-      const built = adapter.buildRequest({
+    it("sends tool parameters as parametersJsonSchema", () => {
+      const built = new GoogleAdapter().buildRequest({
         messages: [],
         model: "gemini-2.5-flash",
-        tools: [
-          {
-            description: "Search",
-            name: "search",
-            parameters: ZOD_PARAMETERS,
-          },
-        ],
+        tools: [TOOL],
       });
 
-      const declaration = built.config?.tools?.[0].functionDeclarations?.[0];
-      expect(declaration?.name).toBe("search");
-      expect(findUnsupportedKeywords(declaration?.parameters)).toEqual([]);
-      expect(declaration?.parameters).toMatchObject({
-        properties: {
-          filters: { properties: { tag: { type: "string" } } },
-          results: { items: { properties: { id: { type: "string" } } } },
+      expect(built.config?.tools?.[0].functionDeclarations).toEqual([
+        {
+          description: "Search",
+          name: "search",
+          parametersJsonSchema: toGeminiSchema(PARAMETERS),
         },
-        required: ["kind"],
-        type: "object",
-      });
+      ]);
     });
 
     it("does not mutate the caller's tool parameters", () => {
-      const adapter = new GoogleAdapter();
-      const parameters = structuredClone(ZOD_PARAMETERS);
-      adapter.buildRequest({
+      const parameters = structuredClone(PARAMETERS);
+      new GoogleAdapter().buildRequest({
         messages: [],
         model: "gemini-2.5-flash",
-        tools: [{ description: "Search", name: "search", parameters }],
+        tools: [{ ...TOOL, parameters }],
       });
 
-      expect(parameters).toEqual(ZOD_PARAMETERS);
+      expect(parameters).toEqual(PARAMETERS);
     });
 
-    it("sanitizes the structured_output fake tool", () => {
-      const adapter = new GoogleAdapter();
-      const built = adapter.buildRequest({
-        format: ZOD_PARAMETERS,
+    it("sends the structured_output fake tool as parametersJsonSchema", () => {
+      const built = new GoogleAdapter().buildRequest({
+        format: PARAMETERS,
         messages: [],
         model: "gemini-2.5-flash",
-        tools: [
-          {
-            description: "Search",
-            name: "search",
-            parameters: ZOD_PARAMETERS,
-          },
-        ],
+        tools: [TOOL],
       });
 
       const declarations = built.config?.tools?.[0].functionDeclarations;
-      expect(declarations?.map((d) => d.name)).toEqual([
+      expect(declarations?.map(({ name }) => name)).toEqual([
         "search",
         "structured_output",
       ]);
-      expect(findUnsupportedKeywords(declarations)).toEqual([]);
-    });
-
-    it("sanitizes tools on the native-combo runtime fallback", async () => {
-      const adapter = new GoogleAdapter();
-      const mockGenerateContent = vi
-        .fn()
-        .mockRejectedValueOnce(
-          Object.assign(
-            new Error(
-              "Function calling with a response mime type: 'application/json' is unsupported",
-            ),
-            { status: 400 },
-          ),
-        )
-        .mockResolvedValueOnce({ candidates: [] });
-      const built = adapter.buildRequest({
-        format: ZOD_PARAMETERS,
-        messages: [],
-        model: "gemini-3.1-pro-preview",
-        tools: [
-          {
-            description: "Search",
-            name: "search",
-            parameters: ZOD_PARAMETERS,
-          },
-        ],
-      });
-
-      await adapter.executeRequest(
-        { models: { generateContent: mockGenerateContent } },
-        built,
-      );
-
-      expect(mockGenerateContent).toHaveBeenCalledTimes(2);
-      const declarations =
-        mockGenerateContent.mock.calls[1][0].config.tools?.[0]
-          .functionDeclarations;
-      expect(declarations?.map((d: { name: string }) => d.name)).toEqual([
-        "search",
-        "structured_output",
-      ]);
-      expect(findUnsupportedKeywords(declarations)).toEqual([]);
+      for (const declaration of declarations ?? []) {
+        expect(declaration).not.toHaveProperty("parameters");
+        expect(declaration.parametersJsonSchema).toEqual(
+          toGeminiSchema(PARAMETERS),
+        );
+      }
     });
   });
 
@@ -1824,64 +1567,6 @@ describe("GoogleAdapter", () => {
       expect(parsed.content).toBe("Hello");
       expect(parsed.stopReason).toBe("STOP");
       expect(parsed.usage?.input).toBe(3);
-    });
-
-    it("falls back to the fake tool when the streamed combo is rejected", async () => {
-      const adapter = new GoogleAdapter();
-      const error = Object.assign(
-        new Error("responseJsonSchema is not supported with tools"),
-        { status: 400 },
-      );
-      const mockStream = vi
-        .fn()
-        .mockRejectedValueOnce(error)
-        .mockResolvedValueOnce(
-          chunks([
-            {
-              candidates: [
-                {
-                  content: {
-                    parts: [
-                      {
-                        functionCall: {
-                          args: { name: "Jane" },
-                          name: "structured_output",
-                        },
-                      },
-                    ],
-                    role: "model",
-                  },
-                  finishReason: "STOP",
-                },
-              ],
-            },
-          ]),
-        );
-      const built = adapter.buildRequest({
-        format: { properties: { name: { type: "string" } }, type: "object" },
-        messages: [],
-        model: "gemini-3.1-pro-preview",
-        stream: true,
-        tools: [
-          {
-            description: "Search",
-            name: "search",
-            parameters: { type: "object" },
-          },
-        ],
-      });
-
-      const result = await adapter.executeStreamedRequest(
-        { models: { generateContentStream: mockStream } },
-        built,
-      );
-
-      expect(mockStream).toHaveBeenCalledTimes(2);
-      expect(
-        mockStream.mock.calls[1][0].config.responseJsonSchema,
-      ).toBeUndefined();
-      expect(adapter.hasStructuredOutput(result)).toBe(true);
-      adapter.clearRuntimeNoStructuredOutputComboModels();
     });
   });
 });

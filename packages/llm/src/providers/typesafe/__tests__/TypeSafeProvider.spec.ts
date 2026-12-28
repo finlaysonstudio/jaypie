@@ -104,6 +104,19 @@ describe("TypeSafeProvider", () => {
   });
 
   describe("Features", () => {
+    it("Leaves effort out of the request", async () => {
+      const fetchMock = mockFetch();
+      await new TypeSafeProvider().question("Charged twice", {
+        effort: "high",
+        questions: QUESTIONS,
+      });
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+        model: PROVIDER.TYPESAFE.DEFAULT,
+        questions: QUESTIONS,
+        state: "Charged twice",
+      });
+    });
+
     it("Prefers a per-call model over the constructed one", async () => {
       const fetchMock = mockFetch();
       await new TypeSafeProvider().question("Charged twice", {

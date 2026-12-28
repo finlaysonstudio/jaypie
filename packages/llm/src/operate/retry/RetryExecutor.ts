@@ -169,6 +169,12 @@ export class RetryExecutor {
             deadline.expired,
           ]);
 
+          // Adapters resolve undefined when their signal aborts, which is not
+          // a response; a real one that beat the abort is kept
+          if (result === undefined && options.signal?.aborted) {
+            throw options.signal.reason;
+          }
+
           if (attempt > 0) {
             log.debug(`API call succeeded after ${attempt} retries`);
           }

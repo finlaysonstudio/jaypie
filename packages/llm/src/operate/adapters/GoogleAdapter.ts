@@ -29,7 +29,6 @@ import {
 } from "../../types/LlmStreamChunk.interface.js";
 import {
   isJsonSchema,
-  jsonSchemaToOpenApi3,
   naturalZodSchema,
   resolveMaxOutputTokens,
 } from "../../util/index.js";
@@ -59,6 +58,7 @@ import {
   BaseProviderAdapter,
   type StreamedRequestOptions,
 } from "./ProviderAdapter.interface.js";
+import { toGeminiSchema } from "../../providers/google/toGeminiSchema.js";
 import {
   GeminiContent,
   GeminiErrorInfo,
@@ -77,15 +77,13 @@ import {
 
 const STRUCTURED_OUTPUT_TOOL_NAME = "structured_output";
 
-// Gemini 3 and 4 families support combining tools (function calling) with
-// native structured output via `responseJsonSchema`. Earlier Gemini families
-// (including 2.5 thinking) do not support the combo and fall back to the
-// legacy `structured_output` fake-tool emulation.
+// Gemini 3 and 4 take the `thinkingLevel` enum.
 // Gemini Helium belongs to the Gemini 4 line despite carrying no "4" in its id.
 const GEMINI_3_PATTERN = /^gemini-([34]|helium)/;
 
-// Gemini 4 takes the same `thinkingLevel` enum as 3.x but rejects MINIMAL.
-const GEMINI_4_PATTERN = /^gemini-4/;
+// Models that reject thinkingLevel MINIMAL with a 400 (verified live
+// 2026-12-28). The other Gemini 3.x ids and Helium accept it.
+const GEMINI_NO_MINIMAL_PATTERN = /^gemini-(3\.1-pro|3\.8-flash|4)/;
 
 // Models whose thinkingLevel ladder reaches XHIGH (Gemini thinking docs,
 // verified 2026-12-21). gemini-4-carbon and Gemini 3.x top out at HIGH.
@@ -96,31 +94,6 @@ const GEMINI_XHIGH_PATTERN = /^gemini-(4-(neon|hydrogen)|helium)/;
 // the wrong one errors, and models outside these families have no thinking
 // control, so effort is only applied when one of these matches.
 const GEMINI_25_PATTERN = /^gemini-2\.5/;
-
-/**
- * Detect 4xx errors that indicate the model itself does not support the
- * `responseJsonSchema` + tools combo. Triggers the runtime fallback to the
- * fake-tool emulation path. Other 400s propagate.
- */
-function isStructuredOutputComboUnsupportedError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const err = error as {
-    status?: number;
-    code?: number;
-    message?: string;
-    error?: { message?: string };
-  };
-  const status = err.status ?? err.code;
-  if (status !== 400) return false;
-  const messages = [err.message, err.error?.message].filter(
-    (m): m is string => typeof m === "string",
-  );
-  return messages.some((m) =>
-    /response[_ ]?json[_ ]?schema|response[_ ]?schema|response[_ ]?mime|function[_ ]?call|tools/i.test(
-      m,
-    ),
-  );
-}
 
 // Gemini uses HTTP status codes for error classification
 // Documented at: https://ai.google.dev/api/rest/v1beta/Status
@@ -188,7 +161,7 @@ export class GoogleAdapter extends BaseProviderAdapter {
   ): LlmEffortNative | undefined {
     if (GEMINI_3_PATTERN.test(model)) {
       const mapping = toGeminiThinkingLevel(effort, {
-        minimal: !GEMINI_4_PATTERN.test(model),
+        minimal: !GEMINI_NO_MINIMAL_PATTERN.test(model),
         xhigh: GEMINI_XHIGH_PATTERN.test(model),
       });
       return {
@@ -206,30 +179,11 @@ export class GoogleAdapter extends BaseProviderAdapter {
     return undefined;
   }
 
-  // Gemini can answer a format request with prose — on the legacy path because
-  // structured output rides the structured_output tool emulation, and on the
-  // native path because compliance is still a model decision. Opt in to
-  // OperateLoop's corrective retry turn so a prose answer is re-asked rather
-  // than returned to the caller as a string.
+  // Gemini can answer a format request with prose: with tools the answer rides
+  // the structured_output tool, and without them compliance is still a model
+  // decision. Opt in to OperateLoop's corrective retry turn so a prose answer
+  // is re-asked rather than returned to the caller as a string.
   override readonly supportsStructuredOutputRetry = true;
-
-  // Session-level cache of Gemini 3 models observed to reject the native
-  // `responseJsonSchema` + tools combo. When a model is in this set,
-  // buildRequest engages the legacy fake-tool path instead.
-  private runtimeNoStructuredOutputComboModels = new Set<string>();
-
-  rememberModelRejectsStructuredOutputCombo(model: string): void {
-    this.runtimeNoStructuredOutputComboModels.add(model);
-  }
-
-  clearRuntimeNoStructuredOutputComboModels(): void {
-    this.runtimeNoStructuredOutputComboModels.clear();
-  }
-
-  private supportsStructuredOutputCombo(model: string): boolean {
-    if (this.runtimeNoStructuredOutputComboModels.has(model)) return false;
-    return GEMINI_3_PATTERN.test(model);
-  }
 
   //
   // Request Building
@@ -265,85 +219,66 @@ export class GoogleAdapter extends BaseProviderAdapter {
     );
     const hasUserTools =
       !isStructuredOutputRetry && !!(request.tools && request.tools.length > 0);
-    const useNativeCombo =
-      Boolean(request.format) &&
-      hasUserTools &&
-      this.supportsStructuredOutputCombo(geminiRequest.model);
 
-    // When tools+format are combined and the model does not support the native
-    // combo, inject the legacy `structured_output` fake tool here so the model
-    // is forced to call it before its final answer.
+    // A format combined with tools rides a `structured_output` tool on every
+    // model. Gemini 3 and 4 also accept `responseJsonSchema` beside tools, but
+    // several then repeat a finished call until the turns run out or answer
+    // without calling a tool at all (measured live 2026-12-28).
     const allTools: ProviderToolDefinition[] =
       request.tools && !isStructuredOutputRetry ? [...request.tools] : [];
-    if (request.format && (isStructuredOutputRetry || !useNativeCombo)) {
-      if (hasUserTools) {
-        log.debug(
-          `[GoogleAdapter] Using legacy structured_output tool fallback for model ${geminiRequest.model}; native responseJsonSchema + tools combo is only available on Gemini 3.`,
-        );
-      }
-      if (isStructuredOutputRetry || hasUserTools) {
-        allTools.push({
-          name: STRUCTURED_OUTPUT_TOOL_NAME,
-          description:
-            "Output a structured JSON object, " +
-            "use this before your final response to give structured outputs to the user",
-          parameters: request.format,
-        });
-      }
+    if (request.format && (isStructuredOutputRetry || hasUserTools)) {
+      log.debug(
+        `[GoogleAdapter] Serving format through the structured_output tool for model ${geminiRequest.model}`,
+      );
+      allTools.push({
+        name: STRUCTURED_OUTPUT_TOOL_NAME,
+        description:
+          "Output a structured JSON object, " +
+          "use this before your final response to give structured outputs to the user",
+        parameters: request.format,
+      });
     }
 
-    // Gemini rejects JSON Schema keywords outside its OpenAPI 3.0 subset
-    // (e.g., the `additionalProperties` Zod always emits), failing the whole
-    // request, so tool parameters are converted like `responseSchema`
+    // `parametersJsonSchema` takes JSON Schema. `parameters` is an OpenAPI 3.0
+    // subset that fails the whole request on keywords Zod emits
+    // (`propertyNames`, `exclusiveMinimum`).
     if (allTools.length > 0) {
       const functionDeclarations: GeminiFunctionDeclaration[] = allTools.map(
         (tool) => ({
           name: tool.name,
           description: tool.description,
-          parameters: jsonSchemaToOpenApi3(tool.parameters),
+          parametersJsonSchema: toGeminiSchema(tool.parameters),
         }),
       );
 
       geminiRequest.config = {
         ...geminiRequest.config,
         tools: [{ functionDeclarations }],
+        // The corrective turn has one way to answer, so require it
+        ...(isStructuredOutputRetry
+          ? { toolConfig: { functionCallingConfig: { mode: "ANY" as const } } }
+          : {}),
       };
     }
 
-    // Native structured output: send schema as `responseJsonSchema`
-    // (or `responseSchema` for Gemini 2.5+ no-tools path). The legacy
-    // fake-tool emulation only runs when format+tools is combined on a model
-    // that doesn't support the native combo.
+    // Without tools the schema goes natively, as `responseJsonSchema`.
     // A corrective retry turn is deliberately tool-only: the loop's corrective
     // message demands a structured_output call, so sending the schema natively
     // as well would give the model two contradictory ways to answer.
     const wantsNativeStructured =
-      Boolean(request.format) &&
-      !isStructuredOutputRetry &&
-      (!hasUserTools || useNativeCombo);
+      Boolean(request.format) && !isStructuredOutputRetry && !hasUserTools;
 
     if (wantsNativeStructured) {
-      const useJsonSchema =
-        useNativeCombo || request.providerOptions?.useJsonSchema === true;
-
-      if (useJsonSchema) {
-        geminiRequest.config = {
-          ...geminiRequest.config,
-          responseMimeType: "application/json",
-          responseJsonSchema: request.format,
-        };
-      } else {
-        geminiRequest.config = {
-          ...geminiRequest.config,
-          responseMimeType: "application/json",
-          responseSchema: jsonSchemaToOpenApi3(request.format!),
-        };
-      }
+      geminiRequest.config = {
+        ...geminiRequest.config,
+        responseMimeType: "application/json",
+        responseJsonSchema: toGeminiSchema(request.format!),
+      };
     }
 
-    // Legacy fake-tool path needs a system-prompt nudge so the model actually
-    // calls the synthetic tool before its final answer.
-    if (request.format && hasUserTools && !useNativeCombo) {
+    // The emulation needs a system-prompt nudge so the model actually calls
+    // the tool before its final answer.
+    if (request.format && hasUserTools) {
       const structuredOutputInstruction =
         "IMPORTANT: Before providing your final response, you MUST use the structured_output tool " +
         "to output your answer in the required JSON format.";
@@ -372,9 +307,13 @@ export class GoogleAdapter extends BaseProviderAdapter {
 
     // Add provider-specific options
     if (request.providerOptions) {
+      // `useJsonSchema` once chose `responseJsonSchema`, now the only path. It
+      // is not a Gemini field, so it stays off the wire.
+      const providerOptions = { ...request.providerOptions };
+      delete providerOptions.useJsonSchema;
       geminiRequest.config = {
         ...geminiRequest.config,
-        ...request.providerOptions,
+        ...providerOptions,
       };
     }
 
@@ -418,8 +357,8 @@ export class GoogleAdapter extends BaseProviderAdapter {
   formatTools(
     toolkit: Toolkit,
     // outputSchema is part of the interface contract but Gemini now handles
-    // structured output via `responseJsonSchema`/`responseSchema` (or the
-    // legacy fake-tool injected in buildRequest as a fallback). We no longer
+    // structured output via `responseJsonSchema` (or the
+    // structured_output tool added in buildRequest). We no longer
     // inject a synthetic structured-output tool here.
 
     _outputSchema?: JsonObject,
@@ -459,7 +398,7 @@ export class GoogleAdapter extends BaseProviderAdapter {
       jsonSchema = z.toJSONSchema(zodSchema) as JsonObject;
     }
 
-    return jsonSchemaToOpenApi3(jsonSchema);
+    return jsonSchema;
   }
 
   //
@@ -508,11 +447,7 @@ export class GoogleAdapter extends BaseProviderAdapter {
     });
   }
 
-  /**
-   * Send a request over the given transport. A Gemini 3 model that rejects
-   * the native responseJsonSchema + tools combo is remembered and the
-   * request retried through the fake-tool emulation, on either transport.
-   */
+  /** Send a request over the given transport. */
   private async sendRequest({
     request: geminiRequest,
     send,
@@ -522,78 +457,20 @@ export class GoogleAdapter extends BaseProviderAdapter {
     send: (params: GenerateContentParams) => Promise<GeminiRawResponse>;
     signal?: AbortSignal;
   }): Promise<GeminiRawResponse> {
-    const wantsNativeCombo =
-      !!geminiRequest.config?.responseJsonSchema &&
-      !!geminiRequest.config?.tools;
     // Cast config to any to bypass strict type checking between our internal
     // types and the client's types. The API validates at runtime.
-    const toParams = (params: GeminiRequest): GenerateContentParams => ({
-      model: params.model,
-      contents: params.contents as any,
-      config: params.config as any,
-    });
+    const params: GenerateContentParams = {
+      model: geminiRequest.model,
+      contents: geminiRequest.contents as any,
+      config: geminiRequest.config as any,
+    };
 
     try {
-      return await send(toParams(geminiRequest));
+      return await send(params);
     } catch (error) {
       if (signal?.aborted) return undefined as unknown as GeminiRawResponse;
-
-      // If the model rejected the native responseJsonSchema + tools combo,
-      // cache it and retry with the legacy fake-tool emulation path.
-      if (wantsNativeCombo && isStructuredOutputComboUnsupportedError(error)) {
-        const model = geminiRequest.model;
-        this.rememberModelRejectsStructuredOutputCombo(model);
-        log.warn(
-          `[GoogleAdapter] Model ${model} rejected native responseJsonSchema + tools combo; falling back to legacy structured_output tool emulation.`,
-        );
-        return send(
-          toParams(this.toFallbackStructuredOutputRequest(geminiRequest)),
-        );
-      }
-
       throw error;
     }
-  }
-
-  /**
-   * Rebuild a Gemini 3 native-combo request without `responseJsonSchema`/
-   * `responseMimeType`, swapping in the legacy fake-tool emulation. Used as
-   * a runtime fallback when a Gemini 3 model rejects the combo.
-   */
-  private toFallbackStructuredOutputRequest(
-    request: GeminiRequest,
-  ): GeminiRequest {
-    if (!request.config?.responseJsonSchema) return request;
-    const schema = request.config.responseJsonSchema as JsonObject;
-    const newConfig: GeminiRequest["config"] = { ...request.config };
-    delete (newConfig as Record<string, unknown>).responseJsonSchema;
-    delete (newConfig as Record<string, unknown>).responseMimeType;
-
-    const fakeTool: GeminiFunctionDeclaration = {
-      name: STRUCTURED_OUTPUT_TOOL_NAME,
-      description:
-        "Output a structured JSON object, " +
-        "use this before your final response to give structured outputs to the user",
-      parameters: jsonSchemaToOpenApi3(schema),
-    };
-    const existingDeclarations =
-      newConfig.tools?.[0]?.functionDeclarations ?? [];
-    newConfig.tools = [
-      { functionDeclarations: [...existingDeclarations, fakeTool] },
-    ];
-
-    const structuredOutputInstruction =
-      "IMPORTANT: Before providing your final response, you MUST use the structured_output tool " +
-      "to output your answer in the required JSON format.";
-    const existingSystem = newConfig.systemInstruction || "";
-    newConfig.systemInstruction = existingSystem
-      ? `${existingSystem}\n\n${structuredOutputInstruction}`
-      : structuredOutputInstruction;
-
-    return {
-      ...request,
-      config: newConfig,
-    };
   }
 
   async *executeStreamRequest(
@@ -621,6 +498,7 @@ export class GoogleAdapter extends BaseProviderAdapter {
     // Kept so a tool turn can be rebuilt whole, signatures included
     const events: GeminiRawResponse[] = [];
     let calledTool = false;
+    let structuredOutput: JsonObject | undefined;
 
     for await (const chunk of stream) {
       events.push(chunk);
@@ -645,6 +523,13 @@ export class GoogleAdapter extends BaseProviderAdapter {
               type: LlmStreamChunkType.Text,
               content: part.text,
             };
+          }
+
+          // The emulated structured_output call is the answer, not a tool
+          // request; it is yielded as text, as the native path delivers it
+          if (part.functionCall?.name === STRUCTURED_OUTPUT_TOOL_NAME) {
+            structuredOutput = (part.functionCall.args ?? {}) as JsonObject;
+            continue;
           }
 
           // Handle function calls
@@ -684,10 +569,23 @@ export class GoogleAdapter extends BaseProviderAdapter {
       }
     }
 
+    // An answer given beside other calls was made without their results; the
+    // loop runs those calls and the model answers again
+    if (structuredOutput && !calledTool) {
+      yield {
+        type: LlmStreamChunkType.Text,
+        content: JSON.stringify(structuredOutput),
+      };
+    }
+
     const nativeTurn = calledTool
       ? await settleStreamedTurn({
           accumulate: async (replay) =>
-            this.responseToNativeTurn(await accumulateGoogleResponse(replay)),
+            this.responseToNativeTurn(
+              this.withoutStructuredOutput(
+                await accumulateGoogleResponse(replay),
+              ),
+            ),
           events,
         })
       : undefined;
@@ -1014,39 +912,42 @@ export class GoogleAdapter extends BaseProviderAdapter {
   }
 
   override hasStructuredOutput(response: unknown): boolean {
-    const geminiResponse = response as GeminiRawResponse;
-
-    const candidate = geminiResponse.candidates?.[0];
-    if (!candidate?.content?.parts) {
-      return false;
-    }
-
-    // Check if the last part is a function call with structured_output
-    const lastPart =
-      candidate.content.parts[candidate.content.parts.length - 1];
-    return lastPart?.functionCall?.name === STRUCTURED_OUTPUT_TOOL_NAME;
+    return this.structuredOutputCall(response) !== undefined;
   }
 
   override extractStructuredOutput(response: unknown): JsonObject | undefined {
-    const geminiResponse = response as GeminiRawResponse;
-
-    const candidate = geminiResponse.candidates?.[0];
-    if (!candidate?.content?.parts) {
-      return undefined;
-    }
-
-    const lastPart =
-      candidate.content.parts[candidate.content.parts.length - 1];
-    if (lastPart?.functionCall?.name === STRUCTURED_OUTPUT_TOOL_NAME) {
-      return lastPart.functionCall.args as JsonObject;
-    }
-
-    return undefined;
+    return this.structuredOutputCall(response)?.args as JsonObject | undefined;
   }
 
   //
   // Private Helpers
   //
+
+  /**
+   * The structured_output call that closes a turn. Text parts are skipped: a
+   * streamed turn often ends with an empty one after the call.
+   */
+  private structuredOutputCall(
+    response: unknown,
+  ): GeminiPart["functionCall"] | undefined {
+    const parts =
+      (response as GeminiRawResponse).candidates?.[0]?.content?.parts ?? [];
+    const call = parts.filter((part) => part.functionCall).at(-1)?.functionCall;
+    return call?.name === STRUCTURED_OUTPUT_TOOL_NAME ? call : undefined;
+  }
+
+  /** Drop structured_output calls: replaying one unanswered is a 400. */
+  private withoutStructuredOutput(
+    response: GeminiRawResponse,
+  ): GeminiRawResponse {
+    const content = response.candidates?.[0]?.content;
+    if (content?.parts) {
+      content.parts = content.parts.filter(
+        (part) => part.functionCall?.name !== STRUCTURED_OUTPUT_TOOL_NAME,
+      );
+    }
+    return response;
+  }
 
   private convertMessagesToContents(
     messages: LlmHistory,
