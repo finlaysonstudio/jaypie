@@ -1,36 +1,46 @@
 import { LlmOperateOptions } from "../types/LlmProvider.interface.js";
+import { getLogger } from "./logger.js";
 
 // Turn policy constants
 export const MAX_TURNS_ABSOLUTE_LIMIT = 72;
 export const MAX_TURNS_DEFAULT_LIMIT = 24;
 
+/** The caller's cap when it is a positive number, else the built-in cap */
+function resolveLimit(maxTurnsLimit?: number): number {
+  return typeof maxTurnsLimit === "number" && maxTurnsLimit > 0
+    ? maxTurnsLimit
+    : MAX_TURNS_ABSOLUTE_LIMIT;
+}
+
 /**
- * Determines the maximum number of turns based on the provided options
+ * Determines the maximum number of turns based on the provided options.
+ * Warns when a requested number of turns is reduced to the cap.
  *
  * @param options - The LLM operate options
  * @returns The maximum number of turns
  */
 export function maxTurnsFromOptions(options: LlmOperateOptions): number {
-  // Default to single turn (1) when turns are disabled
+  const { turns } = options;
+  const limit = resolveLimit(options.maxTurnsLimit);
 
-  // Handle the turns parameter
-  if (options.turns === undefined) {
-    // Default to default limit when undefined
-    return MAX_TURNS_DEFAULT_LIMIT;
-  } else if (options.turns === true) {
-    // Explicitly set to true
-    return MAX_TURNS_DEFAULT_LIMIT;
-  } else if (typeof options.turns === "number") {
-    if (options.turns > 0) {
-      // Positive number - use that limit (capped at absolute limit)
-      return Math.min(options.turns, MAX_TURNS_ABSOLUTE_LIMIT);
-    } else if (options.turns < 0) {
-      // Negative number - use default limit
-      return MAX_TURNS_DEFAULT_LIMIT;
-    }
-    // If turns is 0, return 1 (disabled)
-    return 1;
+  // Unset, true, or negative: default limit
+  if (
+    turns === undefined ||
+    turns === true ||
+    (typeof turns === "number" && turns < 0)
+  ) {
+    return Math.min(MAX_TURNS_DEFAULT_LIMIT, limit);
   }
-  // All other values (false, null, etc.) will return 1 (disabled)
+
+  if (typeof turns === "number" && turns > 0) {
+    if (turns > limit) {
+      getLogger().warn(
+        `Requested ${turns} turns reduced to the limit of ${limit}; set maxTurnsLimit to raise it`,
+      );
+    }
+    return Math.min(turns, limit);
+  }
+
+  // All other values (0, false, null, etc.): single turn (disabled)
   return 1;
 }

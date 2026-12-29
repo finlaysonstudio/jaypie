@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_TURNS_ABSOLUTE_LIMIT,
   MAX_TURNS_DEFAULT_LIMIT,
@@ -6,7 +6,17 @@ import {
 } from "../maxTurnsFromOptions";
 import type { LlmOperateOptions } from "../../types/LlmProvider.interface";
 
+const warn = vi.hoisted(() => vi.fn());
+
+vi.mock("../logger.js", () => ({
+  getLogger: () => ({ warn }),
+}));
+
 describe("maxTurnsFromOptions", () => {
+  beforeEach(() => {
+    warn.mockClear();
+  });
+
   describe("Base Cases", () => {
     it("is a Function", () => {
       expect(maxTurnsFromOptions).toBeFunction();
@@ -66,6 +76,56 @@ describe("maxTurnsFromOptions", () => {
       const options: LlmOperateOptions = { turns: null };
       const result = maxTurnsFromOptions(options);
       expect(result).toBe(1);
+    });
+  });
+
+  describe("maxTurnsLimit (Issue #665)", () => {
+    it("raises the cap", () => {
+      expect(maxTurnsFromOptions({ maxTurnsLimit: 100, turns: 100 })).toBe(100);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("caps turns at the raised limit", () => {
+      expect(maxTurnsFromOptions({ maxTurnsLimit: 100, turns: 150 })).toBe(100);
+      expect(warn).toHaveBeenCalledOnce();
+    });
+
+    it("leaves the default alone when turns is not a number", () => {
+      expect(maxTurnsFromOptions({ maxTurnsLimit: 100 })).toBe(
+        MAX_TURNS_DEFAULT_LIMIT,
+      );
+      expect(maxTurnsFromOptions({ maxTurnsLimit: 100, turns: true })).toBe(
+        MAX_TURNS_DEFAULT_LIMIT,
+      );
+      expect(maxTurnsFromOptions({ maxTurnsLimit: 100, turns: false })).toBe(1);
+    });
+
+    it("holds the default to a lower limit", () => {
+      expect(maxTurnsFromOptions({ maxTurnsLimit: 10 })).toBe(10);
+      expect(maxTurnsFromOptions({ maxTurnsLimit: 10, turns: -1 })).toBe(10);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it.each([0, -1, NaN])("ignores an invalid limit of %s", (maxTurnsLimit) => {
+      expect(maxTurnsFromOptions({ maxTurnsLimit, turns: 100 })).toBe(
+        MAX_TURNS_ABSOLUTE_LIMIT,
+      );
+    });
+  });
+
+  describe("Observability", () => {
+    it("warns when turns is reduced to the cap", () => {
+      maxTurnsFromOptions({ turns: 100 });
+      expect(warn).toHaveBeenCalledOnce();
+      expect(warn.mock.calls[0][0]).toContain("100");
+      expect(warn.mock.calls[0][0]).toContain(`${MAX_TURNS_ABSOLUTE_LIMIT}`);
+      expect(warn.mock.calls[0][0]).toContain("maxTurnsLimit");
+    });
+
+    it("does not warn at or below the cap", () => {
+      maxTurnsFromOptions({});
+      maxTurnsFromOptions({ turns: MAX_TURNS_ABSOLUTE_LIMIT });
+      expect(warn).not.toHaveBeenCalled();
     });
   });
 });

@@ -114,6 +114,7 @@ export function buildExchangeEnvelope({
       format: state.formattedFormat,
       input,
       instructions: options.instructions,
+      maxTurnsLimit: options.maxTurnsLimit,
       model: options.model,
       placeholders: options.placeholders,
       providerOptions: options.providerOptions,

@@ -372,6 +372,7 @@ export interface LlmExchangeRequest {
   format?: JsonObject;
   input: string | LlmHistory | LlmInputMessage | LlmOperateInput;
   instructions?: string;
+  maxTurnsLimit?: number;
   /** Requested model (pre-fallback) */
   model?: string;
   placeholders?: {
@@ -653,6 +654,13 @@ export interface LlmOperateOptions {
   incomplete?: LlmIncompleteMode;
   instructions?: string;
   /**
+   * Cap on `turns`, 72 when unset. Raise it to let a long agentic run use
+   * more: `{ maxTurnsLimit: 100, turns: 100 }`. It grants no turns by itself;
+   * `turns` still defaults to 24. A `turns` above the cap is reduced to it
+   * with a warning.
+   */
+  maxTurnsLimit?: number;
+  /**
    * Adds messages to the running conversation, asked once before each turn
    * (from 1). Returned messages follow the previous turn's tool results and
    * join `history` and the exchange envelope; undefined or an empty array adds
@@ -735,6 +743,11 @@ export interface LlmOperateOptions {
    */
   timeout?: number | false;
   tools?: LlmTool[] | Toolkit;
+  /**
+   * Model requests allowed before the loop stops with `max_turns`. Default 24
+   * (also `true` or a negative number); `false` or 0 allows one. Capped at 72
+   * unless `maxTurnsLimit` raises it.
+   */
   turns?: boolean | number;
   user?: string;
 }
