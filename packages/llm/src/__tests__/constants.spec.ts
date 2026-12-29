@@ -102,6 +102,21 @@ describe("Constants", () => {
       );
     });
 
+    it("Catalogs Muse Ember and prices it alongside 1.0", () => {
+      expect(MODEL.MUSE_EMBER).toBe("muse-ember-1.1");
+      expect(COST[MODEL.MUSE_EMBER]).toEqual({
+        cachedInputRead: 0.002,
+        input: 0.07,
+        output: 0.35,
+      });
+      expect(COST["muse-ember-1.0"]).toBeObject();
+    });
+
+    it("Catalogs Muse Glimmer as an unpriced OpenRouter route", () => {
+      expect(MODEL.OPENROUTER.MUSE_GLIMMER).toBe("meta/muse-glimmer-1.5");
+      expect(COST[MODEL.OPENROUTER.MUSE_GLIMMER]).toBeUndefined();
+    });
+
     it("Catalogs both Muse Spark tiers", () => {
       expect(MODEL.MUSE_SPARK).toBe("muse-spark-1.3");
       expect(MODEL.MUSE_SPARK_CONTRIBUTOR).toBe("muse-spark-1.3-contributor");

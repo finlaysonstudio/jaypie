@@ -59,8 +59,9 @@ LlamaCloud serves LlamaParse, which extracts documents and generates no text. Th
 ### Model Constants
 
 - **`PROVIDER.<name>.DEFAULT`** — the single default model per provider (above), used when no `model` is given.
-- **`LLM.MODEL.*`** — the named model catalog (e.g. `MODEL.SONNET`, `MODEL.ASTRA`, `MODEL.SOL`, `MODEL.GEMINI_CARBON`, `MODEL.GEMINI_NEON`, `MODEL.GEMINI_HYDROGEN`, `MODEL.GEMINI_HELIUM`, `MODEL.GEMINI_FLASH`, `MODEL.GROK`, `MODEL.MUSE_SPARK`, `MODEL.MUSE_WONDER`, `MODEL.ERGO`, `MODEL.NOVA_PRO`, `MODEL.NOVA_LITE`), plus three nested subtrees: `MODEL.FIREWORKS.*` for Fireworks serverless models (`DEEPSEEK`, `DEEPSEEK_FLASH`, `GLM`, `GLM_FLASH`, `INKLING`, `KIMI`, `MINIMAX`, `MINIMAX_FLASH`, `NEMOTRON`, `QWEN`; `GPT_OSS` is deprecated, retired from serverless 2026-11-07), `MODEL.MISTRAL.*` (`LARGE`, `OCR`, `SMALL`; `MEDIUM` is deprecated), `MODEL.LLAMAPARSE.*` for LlamaParse tiers (`FAST`, `COST_EFFECTIVE`, `AGENTIC`, `AGENTIC_PLUS`), and `MODEL.OPENROUTER.*` for provider-prefixed routes (`GLM`, `LUNA`, `MIMO`, `SONNET`). Pick specific models from here. `MODEL.MISTRAL.OCR` and `MODEL.LLAMAPARSE.*` are document-extraction engines reached through `Llm.ocr`, not chat completions: they are priced per page in `LLM.PAGE_COST` (USD per 1,000 pages, keyed by literal id) and carry no `COST` entry. Amazon's Ergo and Nova models are first-class ids served over Bedrock (Ergo is text-only and rejects `temperature`, which the adapter omits); Bedrock's third-party routes are not catalogued — pass the literal id (e.g. `us.anthropic.claude-sonnet-4-6`) and `determineModelProvider` resolves it to `bedrock`.
+- **`LLM.MODEL.*`** — the named model catalog (e.g. `MODEL.SONNET`, `MODEL.ASTRA`, `MODEL.SOL`, `MODEL.GEMINI_CARBON`, `MODEL.GEMINI_NEON`, `MODEL.GEMINI_HYDROGEN`, `MODEL.GEMINI_HELIUM`, `MODEL.GEMINI_FLASH`, `MODEL.GROK`, `MODEL.MUSE_EMBER`, `MODEL.MUSE_SPARK`, `MODEL.MUSE_WONDER`, `MODEL.ERGO`, `MODEL.NOVA_PRO`, `MODEL.NOVA_LITE`), plus three nested subtrees: `MODEL.FIREWORKS.*` for Fireworks serverless models (`DEEPSEEK`, `DEEPSEEK_FLASH`, `GLM`, `GLM_FLASH`, `INKLING`, `KIMI`, `MINIMAX`, `MINIMAX_FLASH`, `NEMOTRON`, `QWEN`; `GPT_OSS` is deprecated, retired from serverless 2026-11-07), `MODEL.MISTRAL.*` (`LARGE`, `OCR`, `SMALL`; `MEDIUM` is deprecated), `MODEL.LLAMAPARSE.*` for LlamaParse tiers (`FAST`, `COST_EFFECTIVE`, `AGENTIC`, `AGENTIC_PLUS`), and `MODEL.OPENROUTER.*` for provider-prefixed routes (`GLM`, `LUNA`, `MIMO`, `MUSE_GLIMMER`, `SONNET`). Pick specific models from here. `MODEL.MISTRAL.OCR` and `MODEL.LLAMAPARSE.*` are document-extraction engines reached through `Llm.ocr`, not chat completions: they are priced per page in `LLM.PAGE_COST` (USD per 1,000 pages, keyed by literal id) and carry no `COST` entry. Amazon's Ergo and Nova models are first-class ids served over Bedrock (Ergo is text-only and rejects `temperature`, which the adapter omits); Bedrock's third-party routes are not catalogued — pass the literal id (e.g. `us.anthropic.claude-sonnet-4-6`) and `determineModelProvider` resolves it to `bedrock`.
 - **Bedrock output limit.** `inferenceConfig.maxTokens` resolves from the model's maximum output: 16,384 on `operate()` (non-streaming), the full maximum on `stream()` (Ergo 131,072, Nova 2 65,535, Nova v1 10,000; Claude routes use the Anthropic limits). Unknown Bedrock models keep 4,096. `providerOptions.inferenceConfig` merges into the built config, and first-class `temperature` wins.
+- `MODEL.MUSE_EMBER` is Meta's smallest model, for high-volume tool calls and subtasks. It takes the same requests as Muse Spark and accepts `reasoning.effort: "max"`. `MODEL.OPENROUTER.MUSE_GLIMMER` is Meta's open-weight model, served through OpenRouter and not by the Meta Model API.
 - `MODEL.MUSE_WONDER` is Meta's larger model for long-running work (preview). It takes the same requests as Muse Spark and accepts `reasoning.effort: "max"`. `MODEL.MUSE_SPARK_CONTRIBUTOR` is deprecated: Meta removed every `-contributor` id from the Model API on 2026-12-16.
 - Gemini 4 ranks `MODEL.GEMINI_CARBON` > `MODEL.GEMINI_NEON` > `MODEL.GEMINI_HYDROGEN`; `MODEL.GEMINI_HELIUM` succeeds Hydrogen at the same price. `MODEL.GEMINI_ARGON` is deprecated: Google routes it to Carbon and refuses new projects.
 - The catalog is the **single source of truth for CI coverage**: `packages/llm/test/models.ts` derives the live capability matrix from `MODEL.*` plus each `PROVIDER.*.DEFAULT`, and the workflow shards it by provider. Adding a model to `MODEL.*` puts it under test; no id list exists anywhere else.
@@ -1021,7 +1022,7 @@ MISTRAL_API_KEY     # Required for Mistral
 OPENAI_API_KEY      # Required for OpenAI
 OPENROUTER_API_KEY  # Required for OpenRouter
 XAI_API_KEY         # Required for xAI (Grok)
-META_API_KEY        # Required for Meta (Muse Spark); MODEL_API_KEY is read as a fallback
+META_API_KEY        # Required for Meta (Muse Ember, Spark, Wonder); MODEL_API_KEY is read as a fallback
 TYPESAFE_API_KEY    # Required for TypeSafe (Jev); emulated questions use the answering provider's key
 LLAMA_CLOUD_API_KEY # Required for LlamaParse (Llm.ocr); Mistral OCR uses MISTRAL_API_KEY
 ```
@@ -1293,11 +1294,12 @@ erroring):
   `highest` sends `XHIGH` on Neon, Hydrogen, and Helium, `HIGH` elsewhere.
 - **xAI** — grok-4.3 onward and any `*-reasoning` id; bare grok-4 and
   `*-non-reasoning` are skipped. `highest` sends `xhigh` from grok-4.6.
-- **Meta** — every `muse-spark` and `muse-wonder` id; merges with the auto
-  `reasoning.summary`. `max` is limited to the Standard-tier `muse-spark-1.3`
-  and Muse Wonder, so `highest` on the contributor id or an older release
+- **Meta** — every `muse-ember`, `muse-spark`, and `muse-wonder` id; merges with
+  the auto `reasoning.summary`. `max` is limited to the Standard-tier
+  `muse-spark-1.3`, Muse Ember, and Muse Wonder, so `highest` on the
+  contributor id or an older Spark release
   clamps to `xhigh` (logged at debug).
-  Muse Spark always reasons: `none` is rejected by the API and never emitted.
+  Muse always reasons: `none` is rejected by the API and never emitted.
 - **OpenRouter** — always forwarded; `highest` sends `max` and OpenRouter maps
   to the routed model's nearest supported level.
 - **Fireworks** — always forwarded (`reasoning_effort`); the API accepts it on

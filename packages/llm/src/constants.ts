@@ -74,7 +74,9 @@ export const MODEL = {
     KIMI: "accounts/fireworks/models/kimi-k3p1-pro",
     MINIMAX: "accounts/fireworks/models/minimax-m4",
     MINIMAX_FLASH: "accounts/fireworks/models/minimax-m3p1-flash",
-    // Muse Glimmer is deliberately absent. muse-glimmer-30b ignores the native
+    // Muse Glimmer is absent here: Fireworks no longer serves it (404,
+    // 2026-12-28). Glimmer 1.5 is MODEL.OPENROUTER.MUSE_GLIMMER. The older
+    // muse-glimmer-30b was never cataloged. It ignores the native
     // response_format and answers a format request in prose, then writes the
     // corrective turn's tool call as *text*
     // (`structured_output(colors=["Red", "Yellow", "Blue"])`) rather than
@@ -123,6 +125,9 @@ export const MODEL = {
     FAST: "llamaparse-fast",
   },
   // Meta (Model API; https://dev.meta.ai/docs/models)
+  // Meta's smallest model, for high-volume tool calls and subtasks. Takes the
+  // same requests as Muse Spark and accepts reasoning.effort `max`.
+  MUSE_EMBER: "muse-ember-1.1",
   MUSE_SPARK: "muse-spark-1.3",
   /**
    * @deprecated Meta removed every `-contributor` id from the Model API on
@@ -190,6 +195,10 @@ export const MODEL = {
     GLM: "z-ai/glm-5.3-flash",
     LUNA: "openai/gpt-6-luna",
     MIMO: "xiaomi/mimo-v2.6-flash-mopd",
+    // Open-weight, and not served by the Meta Model API. Passed every matrix
+    // cell on 3 of 3 live runs (2026-12-28). The older meta/muse-glimmer-30b
+    // failed `both` on 3 of 3.
+    MUSE_GLIMMER: "meta/muse-glimmer-1.5",
     SONNET: "anthropic/claude-sonnet-5.6",
   },
 };
@@ -689,13 +698,17 @@ export const COST: Record<string, LlmModelCost> = {
   // Every Muse Spark id serves a 1,048,576-token context. Reasoning tokens
   // bill as output. The `-contributor` ids are the same models at a discount
   // in exchange for data use: prompts and completions may train Meta models.
-  // `reasoning.effort: "max"` is accepted only on muse-spark-1.3 (Standard)
-  // and muse-wonder-1.0; every other id tops out at `xhigh`. The
+  // `reasoning.effort: "max"` is accepted only on muse-spark-1.3 (Standard),
+  // Muse Ember, and muse-wonder-1.0; every other id tops out at `xhigh`. The
   // `-contributor` ids were removed from the API on 2026-12-16 and keep their
   // prices per policy. Muse Image ($0.01/image) and Muse
   // Voice Transcribe ($0.18/hour) bill by units LlmModelCost cannot express and
   // are unpriced. Muse Glimmer is open-weight and not served by this API; the
   // Fireworks-hosted `muse-glimmer-30b` above is unrelated to these rows.
+  // Muse Ember 1.0 is never cataloged; its rate is the tier up to 200K input
+  // tokens. 1.1 charges one rate at any context length.
+  "muse-ember-1.0": { cachedInputRead: 0.004, input: 0.1, output: 0.5 },
+  "muse-ember-1.1": { cachedInputRead: 0.002, input: 0.07, output: 0.35 },
   "muse-spark-1.1": { cachedInputRead: 0.15, input: 1.25, output: 4.25 },
   "muse-spark-1.2": { cachedInputRead: 0.15, input: 1.25, output: 4.25 },
   "muse-spark-1.2-contributor": {
