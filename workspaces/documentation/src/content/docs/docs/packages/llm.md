@@ -647,6 +647,23 @@ if (response.error?.reason === LlmResponseErrorReason.MaxTurns) {
 }
 ```
 
+### Turn Budget
+
+`operate()` and `stream()` allow 24 turns by default. `turns` sets the number,
+up to a cap of 72; a larger number is reduced to the cap with a warning.
+`maxTurnsLimit` raises the cap for long agentic tasks:
+
+```typescript
+const response = await Llm.operate(input, {
+  maxTurnsLimit: 100, // Cap on turns (default 72)
+  tools: toolkit,
+  turns: 100, // Turns allowed (default 24)
+});
+```
+
+`maxTurnsLimit` grants no turns by itself: without `turns`, the default remains
+24. Pass both again when resuming a parked exchange.
+
 ## Related
 
 - [LLM Integration](/docs/guides/llm-integration/) - Complete guide

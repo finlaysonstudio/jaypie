@@ -538,6 +538,11 @@ try {
 }
 ```
 
+**Turn budget** (`src/util/maxTurnsFromOptions.ts`, used by both loops):
+`turns` defaults to 24 and is capped at 72. `maxTurnsLimit` replaces the cap
+(issue #665) and grants no turns by itself. A numeric `turns` above the cap is
+reduced to it with a `log.warn`.
+
 **Loop stops** are different: the loop settles `status: "incomplete"` with an
 error it built itself when a policy budget runs out (`src/operate/loopStop.ts`,
 used by both loops in-loop and on resume). Those errors carry
@@ -1204,7 +1209,7 @@ request every adapter already forwards a signal to.
 `operate()` and `stream()` accept `onExchange`, fired once per settlement
 (success or failure) with a fully serializable `LlmExchangeEnvelope`: `request` (raw
 pre-interpolation input, data, placeholders, system, instructions, model,
-format as JSON Schema, tool names, turns, temperature, effort,
+format as JSON Schema, tool names, turns, maxTurnsLimit, temperature, effort,
 providerOptions, user), `response` (content, historyDelta, per-call usage +
 `usageTotals` keyed `provider:model`, reasoning, status, error, stopReason),
 `resolution` (served provider/model, fallbackUsed, fallbackAttempts,
@@ -1395,7 +1400,7 @@ for await (const chunk of Llm.stream("What's the weather in NYC?", {
 - Text chunks stream in real-time as tokens are generated
 - When the LLM requests a tool, `stream()` executes it automatically
 - Tool results are fed back to the LLM and streaming continues
-- Multi-turn conversations work seamlessly (use `turns` option)
+- Multi-turn conversations work seamlessly (use `turns` option; default 24, capped at 72 unless `maxTurnsLimit` raises it)
 - All lifecycle hooks (`beforeEachTool`, `afterEachTool`, etc.) are supported
 
 **Stream chunk types:**

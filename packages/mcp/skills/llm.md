@@ -800,7 +800,7 @@ const response = await Llm.operate(input, {
   onExchange: (envelope) => {
     // envelope.request  — raw pre-interpolation input, data, placeholders,
     //                     system, instructions, model, format (JSON Schema),
-    //                     tool names, turns, temperature, effort,
+    //                     tool names, turns, maxTurnsLimit, temperature, effort,
     //                     providerOptions, user
     // envelope.response — content, historyDelta (turns this call added),
     //                     usage (per model call) + usageTotals (keyed
@@ -1164,6 +1164,23 @@ if (response.error?.reason === LlmResponseErrorReason.MaxTurns) {
 }
 ```
 
+### Turn Budget
+
+`operate()` and `stream()` allow 24 turns by default. `turns` sets the number,
+up to a cap of 72; a larger number is reduced to the cap with a warning.
+`maxTurnsLimit` raises the cap for long agentic tasks:
+
+```typescript
+const response = await Llm.operate(input, {
+  maxTurnsLimit: 100, // Cap on turns (default 72)
+  tools: toolkit,
+  turns: 100, // Turns allowed (default 24)
+});
+```
+
+`maxTurnsLimit` grants no turns by itself: without `turns`, the default remains
+24. Pass both again when resuming a parked exchange.
+
 ## Testing Pattern
 
 ```typescript
@@ -1195,7 +1212,7 @@ describe("LLM Integration", () => {
 ## Best Practices
 
 1. **Use operate() over send()** - More flexible, handles tools and structure
-2. **Set turns appropriately** - Default is 1; increase for tool-heavy workflows
+2. **Set turns appropriately** - Default is 24, capped at 72; raise the cap with `maxTurnsLimit` for long agentic tasks
 3. **Provide clear tool descriptions** - LLMs use these to decide which tool to call
 4. **Use structured output** - More reliable than parsing free text
 5. **Track usage** - Monitor `response.usage` for cost management
@@ -1214,13 +1231,14 @@ interface LlmOperateOptions {
   history?: LlmHistory; // Previous conversation
   hooks?: LlmHooks; // Lifecycle callbacks
   instructions?: string; // Additional instructions
+  maxTurnsLimit?: number; // Cap on turns (default 72)
   model?: string; // Model override
   modelOptions?: LlmModelOptions; // Provider-specific request fields per model, every attempt
   providerOptions?: JsonObject; // Deprecated: primary only; ignored when modelOptions is set
   system?: string; // System prompt
   temperature?: number; // Sampling temperature (0-2)
   tools?: LlmTool[] | Toolkit; // Available tools
-  turns?: boolean | number; // Max conversation turns
+  turns?: boolean | number; // Max conversation turns (default 24)
   user?: string; // User ID for logging
 }
 
