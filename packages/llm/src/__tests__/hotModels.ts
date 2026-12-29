@@ -43,6 +43,7 @@ export const HOT_MODELS = {
     MODEL.GEMINI_PRO,
   ]),
   meta: exclude([
+    MODEL.MUSE_EMBER,
     MODEL.MUSE_SPARK,
     MODEL.MUSE_SPARK_CONTRIBUTOR,
     MODEL.MUSE_WONDER,

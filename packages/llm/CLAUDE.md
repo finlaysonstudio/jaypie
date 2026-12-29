@@ -199,11 +199,11 @@ Gemini `highest` sends `XHIGH` on `gemini-4-neon`, `gemini-4-hydrogen`, and
 `gemini-helium` (`GEMINI_XHIGH_PATTERN`) and `HIGH` elsewhere, logged at debug.
 Grok accepts effort from grok-4.3 (or any `*-reasoning` id); `highest` sends
 `xhigh` from grok-4.6 and `high` before it. OpenRouter `highest` sends `max`.
-Meta walks the full `minimal..xhigh` ladder on every Muse Spark and Muse
-Wonder id; `max` is limited to the Standard-tier `muse-spark-1.3` and Muse
-Wonder, so `highest` on the contributor
-id or an older release clamps to `xhigh` and logs at debug. Muse Spark always
-reasons: `none` is rejected by the API and never emitted.
+Meta walks the full `minimal..xhigh` ladder on every Muse Ember, Spark, and
+Wonder id; `max` is limited to the Standard-tier `muse-spark-1.3`, Muse Ember,
+and Muse Wonder, so `highest` on the contributor id or an older Spark release
+clamps to `xhigh` and logs at debug. Muse always reasons:
+`none` is rejected by the API and never emitted.
 
 ### Output Token Limits
 
@@ -1434,10 +1434,9 @@ HTTP errors shaped to drive `classifyError`):
   `function_call` / `function_call_output`, `text.format`, `prompt_cache_key`,
   `input_file` data URIs), so `MetaAdapter` extends `OpenAiAdapter` the way
   `XaiAdapter` does. Divergences: `user` is renamed `safety_identifier`
-  (Meta deprecates `user`); reasoning is gated on the `muse-spark` and
-  `muse-wonder` names rather
-  than OpenAI's `gpt-5+` / o-series patterns; a 402 is a terminal billing
-  failure. `tool_choice` accepts only `"auto"`, which the adapter never sends.
+  (Meta deprecates `user`); reasoning is gated on the `muse-ember`,
+  `muse-spark`, and `muse-wonder` names rather than
+  OpenAI's `gpt-5+` / o-series patterns; a 402 is a terminal billing failure. `tool_choice` accepts only `"auto"`, which the adapter never sends.
 - Anthropic — `AnthropicClient` (Messages API)
 - Google — `GoogleClient` (Gemini REST)
 - Fireworks — `FireworksClient` (OpenAI-compatible Chat Completions). Images

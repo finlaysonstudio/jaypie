@@ -495,6 +495,7 @@ describe("determineModelProvider", () => {
 
       it("Identifies every cataloged Meta id", () => {
         for (const model of [
+          MODEL.MUSE_EMBER,
           MODEL.MUSE_SPARK,
           MODEL.MUSE_SPARK_CONTRIBUTOR,
           MODEL.MUSE_WONDER,
@@ -532,6 +533,14 @@ describe("determineModelProvider", () => {
       it("Leaves 'meta-llama/*' on OpenRouter", () => {
         const result = determineModelProvider("meta-llama/llama-4-maverick");
         expect(result.provider).toBe(PROVIDER.OPENROUTER.NAME);
+      });
+
+      it("Routes the cataloged Muse Glimmer to OpenRouter", () => {
+        const model = MODEL.OPENROUTER.MUSE_GLIMMER;
+        expect(determineModelProvider(model)).toEqual({
+          model,
+          provider: PROVIDER.OPENROUTER.NAME,
+        });
       });
 
       it("Leaves the Fireworks-hosted Muse Glimmer on Fireworks", () => {

@@ -153,6 +153,13 @@ describe("effort mapping util", () => {
     ).toBe("high");
   });
 
+  it("Meta reaches max on Muse Ember", () => {
+    expect(toMetaEffort(EFFORT.HIGHEST, { model: MODEL.MUSE_EMBER })).toEqual({
+      papered: false,
+      value: "max",
+    });
+  });
+
   it("Meta reaches max on Muse Wonder", () => {
     expect(toMetaEffort(EFFORT.HIGHEST, { model: MODEL.MUSE_WONDER })).toEqual({
       papered: false,
@@ -160,7 +167,7 @@ describe("effort mapping util", () => {
     });
   });
 
-  it("Meta walks minimal..xhigh and reaches max only on muse-spark-1.3", () => {
+  it("Meta walks minimal..xhigh and reaches max on muse-spark-1.3 alone among Spark ids", () => {
     const standard = { model: MODEL.MUSE_SPARK };
     expect(toMetaEffort(EFFORT.LOWEST, standard)).toEqual({
       papered: false,
@@ -454,6 +461,13 @@ describe("MetaAdapter effort", () => {
   it("sets reasoning.effort alongside the summary on Muse Spark", () => {
     const result = metaAdapter.buildRequest(
       requestFor(MODEL.MUSE_SPARK, { effort: EFFORT.HIGHEST }),
+    ) as Record<string, unknown>;
+    expect(result.reasoning).toEqual({ effort: "max", summary: "auto" });
+  });
+
+  it("sets reasoning.effort on Muse Ember", () => {
+    const result = metaAdapter.buildRequest(
+      requestFor(MODEL.MUSE_EMBER, { effort: EFFORT.HIGHEST }),
     ) as Record<string, unknown>;
     expect(result.reasoning).toEqual({ effort: "max", summary: "auto" });
   });

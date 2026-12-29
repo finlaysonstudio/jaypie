@@ -311,11 +311,10 @@ export function toOpenRouterEffort(effort: LlmEffort): LlmEffortMapping {
 }
 
 // Meta Model API `reasoning.effort` — minimal | low | medium | high | xhigh |
-// max. `none` is rejected (Muse Spark always reasons) and is never emitted.
-// `max` is limited to the Standard-tier `muse-spark-1.3` and `muse-wonder`;
-// every other id (older releases and every `-contributor` id) tops out at
-// `xhigh`, so
-// `highest` there is model-dependent papering and logs at debug.
+// max. `none` is rejected (Muse models always reason) and is never emitted.
+// `max` is limited to the Standard-tier `muse-spark-1.3`, `muse-ember`, and
+// `muse-wonder`; every other id (older Spark releases and every `-contributor`
+// id) tops out at `xhigh`, so `highest` there is model-dependent papering and logs at debug.
 const META_EFFORT: Record<LlmEffort, string> = {
   [EFFORT.LOWEST]: "minimal",
   [EFFORT.LOW]: "low",
@@ -324,7 +323,11 @@ const META_EFFORT: Record<LlmEffort, string> = {
   [EFFORT.HIGHEST]: "xhigh",
 };
 
-const META_MAX_EFFORT_MODELS = [/^muse-spark-1\.3$/, /^muse-wonder-/] as const;
+const META_MAX_EFFORT_MODELS = [
+  /^muse-ember-/,
+  /^muse-spark-1\.3$/,
+  /^muse-wonder-/,
+] as const;
 
 export function toMetaEffort(
   effort: LlmEffort,

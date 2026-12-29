@@ -37,10 +37,10 @@ across releases; the id behind it moves whenever the provider ships a successor.
 | `bedrock`    | `MODEL.ERGO`, `MODEL.NOVA_PRO`, `MODEL.NOVA_LITE`                                                                                   | (AWS credentials)                   |
 | `fireworks`  | `MODEL.FIREWORKS.*` (`DEEPSEEK`, `DEEPSEEK_FLASH`, `GLM`, `GLM_FLASH`, `INKLING`, `KIMI`, `MINIMAX`, `MINIMAX_FLASH`, `NEMOTRON`, `QWEN`) | `FIREWORKS_API_KEY`                 |
 | `google`     | `MODEL.GEMINI_CARBON`, `MODEL.GEMINI_NEON`, `MODEL.GEMINI_HYDROGEN`, `MODEL.GEMINI_HELIUM`, `MODEL.GEMINI_FLASH`, `MODEL.GEMINI_FLASH_LITE`, `MODEL.GEMINI_PRO`                                           | `GOOGLE_API_KEY`                    |
-| `meta`       | `MODEL.MUSE_SPARK`, `MODEL.MUSE_WONDER`                                                                                  | `META_API_KEY` (or `MODEL_API_KEY`) |
+| `meta`       | `MODEL.MUSE_EMBER`, `MODEL.MUSE_SPARK`, `MODEL.MUSE_WONDER`                                                              | `META_API_KEY` (or `MODEL_API_KEY`) |
 | `mistral`    | `MODEL.MISTRAL.*` (`LARGE`, `MEDIUM`, `SMALL`, `OCR`)                                                                               | `MISTRAL_API_KEY`                   |
 | `openai`     | `MODEL.ASTRA`, `MODEL.SOL`, `MODEL.LUNA`, `MODEL.TERRA`                                                                             | `OPENAI_API_KEY`                    |
-| `openrouter` | `MODEL.OPENROUTER.*` (`GLM`, `LUNA`, `SONNET`)                                                                                      | `OPENROUTER_API_KEY`                |
+| `openrouter` | `MODEL.OPENROUTER.*` (`GLM`, `LUNA`, `MIMO`, `MUSE_GLIMMER`, `SONNET`)                                                              | `OPENROUTER_API_KEY`                |
 | `xai`        | `MODEL.GROK`                                                                                                                        | `XAI_API_KEY`                       |
 
 ## Llm.operate
