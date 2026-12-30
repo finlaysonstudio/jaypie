@@ -135,6 +135,25 @@ describe("XaiAdapter", () => {
   // Happy Paths
   describe("Happy Paths", () => {
     describe("buildRequest", () => {
+      it("never sends strict on tools (#667)", () => {
+        const result = xaiAdapter.buildRequest({
+          messages: [],
+          model: PROVIDER.XAI.DEFAULT,
+          tools: [
+            {
+              description: "Report",
+              name: "report",
+              parameters: {
+                properties: { interval: { type: "string" } },
+                type: "object",
+              },
+            },
+          ],
+        }) as { tools: Array<Record<string, unknown>> };
+
+        expect(result.tools[0]).not.toHaveProperty("strict");
+      });
+
       it("builds basic request with xAI model", () => {
         const request: OperateRequest = {
           model: PROVIDER.XAI.DEFAULT,

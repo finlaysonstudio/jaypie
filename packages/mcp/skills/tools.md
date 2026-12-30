@@ -149,7 +149,9 @@ const response = await Llm.operate("Roll 2d6", {
 const toolkit = new JaypieToolkit();
 ```
 
-## Explain Mode
+## Explain Mode (deprecated)
+
+`explain` is deprecated.
 
 Require the LLM to state its reasoning before each tool call:
 
@@ -164,7 +166,7 @@ const response = await Llm.operate("What's the weather?", {
 });
 ```
 
-The `__Explanation` parameter is stripped before the tool executes.
+The `__Explanation` parameter is required of the model and stripped before the tool executes.
 
 ## Input Types
 

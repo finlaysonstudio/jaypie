@@ -73,6 +73,11 @@ export class XaiAdapter extends OpenAiAdapter {
     return toXaiEffort(effort, { model });
   }
 
+  /** xAI does not document `strict` on function tools, so it is never sent. */
+  protected supportsToolStrict(): boolean {
+    return false;
+  }
+
   classifyError(error: unknown): ClassifiedError {
     if (isTransientIngestError(error)) {
       return {

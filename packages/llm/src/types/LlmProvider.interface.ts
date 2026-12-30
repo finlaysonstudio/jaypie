@@ -549,6 +549,11 @@ export interface LlmOperateOptions {
    * leaves the provider default. See {@link LlmEffortMap}.
    */
   effort?: LlmEffort | LlmEffortMap;
+  /**
+   * Adds a required `__Explanation` parameter to each tool.
+   *
+   * @deprecated
+   */
   explain?: boolean;
   /**
    * Set by the fallback chain while another model is waiting to take over, so
