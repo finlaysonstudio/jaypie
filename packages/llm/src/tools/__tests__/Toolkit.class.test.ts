@@ -120,6 +120,27 @@ describe("Toolkit", () => {
       );
     });
 
+    it("requires the explanation without changing the caller's tool", () => {
+      const parameters = {
+        properties: { city: { type: "string" }, units: { type: "string" } },
+        required: ["city"],
+        type: "object",
+      };
+      const original = structuredClone(parameters);
+      const toolkit = new Toolkit([{ ...mockTool, parameters }], {
+        explain: true,
+      });
+
+      // Read twice: the tools are formatted before every turn
+      for (const tools of [toolkit.tools, toolkit.tools]) {
+        expect((tools[0].parameters as JsonObject).required).toEqual([
+          "city",
+          "__Explanation",
+        ]);
+      }
+      expect(parameters).toEqual(original);
+    });
+
     it("should strip the external marker from the provider payload", () => {
       const toolkit = new Toolkit([externalTool]);
       expect(toolkit.tools[0]).not.toHaveProperty("external");

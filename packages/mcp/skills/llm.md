@@ -234,7 +234,13 @@ const { tool: greetTool } = fabricTool({ service: greetService });
 const toolkit = new Toolkit([greetTool]);
 ```
 
-### Explain Mode
+### Optional Tool Parameters
+
+A parameter left out of `required` stays optional on every provider. On OpenAI and Meta, a tool with an optional parameter or an open object is sent with `strict: false`. A tool whose objects all list every property in `required` and set `additionalProperties: false` is sent without `strict`, which lets OpenAI apply strict mode.
+
+### Explain Mode (deprecated)
+
+`explain` is deprecated.
 
 Explain mode adds transparency to tool calling by requiring the LLM to state its reasoning when invoking tools.
 
@@ -252,7 +258,7 @@ const response = await Llm.operate("What's the weather?", {
 
 When enabled:
 
-- Each tool receives an `__Explanation` parameter requiring the model to state why it's calling the tool
+- Each tool receives a required `__Explanation` parameter in which the model states why it is calling the tool
 - The explanation is stripped before the tool executes (tools receive clean arguments)
 - Useful for debugging and understanding LLM decision-making
 

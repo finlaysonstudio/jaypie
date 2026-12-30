@@ -53,6 +53,7 @@ import {
 } from "../../types/LlmStreamChunk.interface.js";
 import {
   isJsonSchema,
+  isStrictSchema,
   naturalZodSchema,
   promptCacheKey,
   resolveCache,
@@ -223,6 +224,14 @@ export class OpenAiAdapter extends BaseProviderAdapter {
     return true;
   }
 
+  /**
+   * Whether function tools may carry `strict`. Overridable by
+   * OpenAI-compatible subclasses whose backend does not document the field.
+   */
+  protected supportsToolStrict(): boolean {
+    return true;
+  }
+
   /** Translate a normalized effort to this provider's `reasoning.effort` value. */
   protected mapReasoningEffort(
     effort: LlmEffort,
@@ -260,11 +269,17 @@ export class OpenAiAdapter extends BaseProviderAdapter {
     }
 
     if (request.tools && request.tools.length > 0) {
+      // When `strict` is omitted, Responses normalizes the schema into strict
+      // mode, which makes optional parameters required. Opt out unless the
+      // schema has nothing optional to lose; those omit the field rather than
+      // send `true`, which rejects any keyword outside the strict subset.
       openaiRequest.tools = request.tools.map((tool) => ({
         type: "function",
         name: tool.name,
         description: tool.description,
         parameters: tool.parameters,
+        ...(this.supportsToolStrict() &&
+          !isStrictSchema(tool.parameters) && { strict: false }),
       }));
     }
 

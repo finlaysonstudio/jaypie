@@ -1030,6 +1030,19 @@ provider payload. The built-in tools (`random`, `roll`, `time`, `weather`) are
 annotated read-only, and `fabricService({ readOnly: true })` propagates through
 `fabricTool`.
 
+### Optional Tool Parameters
+
+When `strict` is omitted, OpenAI's Responses API normalizes a tool's schema
+into strict mode, which makes every optional parameter required (issue #667).
+`OpenAiAdapter` sends `strict: false` unless `isStrictSchema` finds every object
+closed with all properties required; those tools omit the field and keep strict
+adherence. It never sends `strict: true`, which rejects a schema using any
+keyword outside the strict subset. `MetaAdapter` inherits this. xAI does not
+document the field, so `XaiAdapter` turns it off with `supportsToolStrict()`.
+
+`explain` is deprecated. It adds `__Explanation` to each tool's properties and
+`required`, on a copy of the schema.
+
 ### Changing Tools Between Turns
 
 The tools offered to the model are formatted before every turn of `operate()`

@@ -143,6 +143,25 @@ describe("MetaAdapter", () => {
 
   describe("Happy Paths", () => {
     describe("buildRequest", () => {
+      it("keeps optional tool parameters optional (#667)", () => {
+        const result = metaAdapter.buildRequest({
+          messages: [],
+          model: PROVIDER.META.DEFAULT,
+          tools: [
+            {
+              description: "Report",
+              name: "report",
+              parameters: {
+                properties: { interval: { type: "string" } },
+                type: "object",
+              },
+            },
+          ],
+        }) as { tools: Array<Record<string, unknown>> };
+
+        expect(result.tools[0]).toHaveProperty("strict", false);
+      });
+
       it("builds basic request with the Meta model", () => {
         const request = requestFor(MODEL.MUSE_SPARK);
 

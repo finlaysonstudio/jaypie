@@ -20,6 +20,11 @@ function logToolMessage(message: string, context: { name: string; args: any }) {
 }
 
 export interface ToolkitOptions {
+  /**
+   * Adds a required `__Explanation` parameter to each tool.
+   *
+   * @deprecated
+   */
   explain?: boolean;
   log?: boolean | LogFunction;
 }
@@ -67,13 +72,20 @@ export class Toolkit {
       }
 
       if (this.explain && toolCopy.parameters?.type === "object") {
-        if (toolCopy.parameters?.properties) {
-          if (!toolCopy.parameters.properties.__Explanation) {
-            toolCopy.parameters.properties.__Explanation = {
-              type: "string",
-              description: `Clearly state why the tool is being called and what larger question it helps answer. For example, "I am checking the location API because the user asked for nearby pizza and I need coordinates to proceed"`,
-            };
-          }
+        const { properties, required } = toolCopy.parameters;
+        if (properties && !properties.__Explanation) {
+          // Copied, not mutated: the schema belongs to the caller's tool
+          toolCopy.parameters = {
+            ...toolCopy.parameters,
+            properties: {
+              ...properties,
+              __Explanation: {
+                type: "string",
+                description: `Clearly state why the tool is being called and what larger question it helps answer. For example, "I am checking the location API because the user asked for nearby pizza and I need coordinates to proceed"`,
+              },
+            },
+            required: [...(required ?? []), "__Explanation"],
+          };
         }
       }
 
@@ -233,6 +245,11 @@ export class Toolkit {
       warn?: boolean;
       replace?: boolean;
       log?: boolean | LogFunction;
+      /**
+       * Adds a required `__Explanation` parameter to each tool.
+       *
+       * @deprecated
+       */
       explain?: boolean;
     } = {},
   ): this {

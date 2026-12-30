@@ -202,6 +202,68 @@ describe("OpenAiAdapter", () => {
 
         expect(result.tools).toHaveLength(1);
       });
+
+      it("keeps optional tool parameters optional (#667)", () => {
+        const parameters = {
+          properties: {
+            datePreset: { enum: ["this-month", "this-year"], type: "string" },
+            interval: { type: "string" },
+          },
+          required: ["interval"],
+          type: "object",
+        };
+
+        const result = openAiAdapter.buildRequest({
+          messages: [],
+          model: PROVIDER.OPENAI.DEFAULT,
+          tools: [{ description: "Report", name: "report", parameters }],
+        }) as { tools: Array<Record<string, unknown>> };
+
+        expect(result.tools[0].strict).toBe(false);
+        expect(result.tools[0].parameters).toEqual(parameters);
+      });
+
+      it("omits strict when the schema has nothing optional", () => {
+        const parameters = {
+          additionalProperties: false,
+          properties: { city: { type: "string" } },
+          required: ["city"],
+          type: "object",
+        };
+
+        const result = openAiAdapter.buildRequest({
+          messages: [],
+          model: PROVIDER.OPENAI.DEFAULT,
+          tools: [{ description: "Weather", name: "weather", parameters }],
+        }) as { tools: Array<Record<string, unknown>> };
+
+        expect(result.tools[0]).not.toHaveProperty("strict");
+        expect(result.tools[0].parameters).toEqual(parameters);
+      });
+
+      it("leaves structured output strict alongside a non-strict tool", () => {
+        const format = {
+          name: "response",
+          schema: { type: "object" },
+          strict: true,
+          type: "json_schema",
+        };
+
+        const result = openAiAdapter.buildRequest({
+          format,
+          messages: [],
+          model: PROVIDER.OPENAI.DEFAULT,
+          tools: [
+            {
+              description: "Report",
+              name: "report",
+              parameters: { type: "object" },
+            },
+          ],
+        }) as Record<string, unknown>;
+
+        expect(result.text).toEqual({ format });
+      });
     });
 
     describe("parseResponse", () => {
